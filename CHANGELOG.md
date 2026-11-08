@@ -1,3 +1,33 @@
+## 2026-11-08 (b) - adb multi-device: `-s` obligatoriu; "tunelul a cazut" era eroare de sintaxa
+
+Agentul de pe Samsung a raportat operatorului ca "tunelul prin VPS a cazut tranzitoriu de doua
+ori (`error: closed` / `device offline`)". **Tunelul nu cazuse.** Am masurat in acelasi moment:
+5 cereri consecutive catre POCO prin VPS, 5/5 reusite.
+
+Ce s-a intamplat, din conversatia lui (`files/context.json`, 14 mesaje):
+- avea DOUA target-uri adb: `emulator-5554` (Samsung pe USB) si `sys32.net:5557` (POCO prin tunel)
+- a rulat `adb shell ...` fara `-s` -> `adb: more than one device/emulator`
+- a incercat serialul ca argument liber -> `/bin/bash: line 1: sys32.net:5557: command not found`
+  si `adb: unknown command sys32.net:5557`
+- a incercat `adb --serial X` -> `adb: unknown command --serial`
+  si `adb shell --serial X` -> tot `more than one device/emulator`
+- `error: closed` / `device offline` au aparut ca efect al comenzilor malformate, nu al retelei
+- forma corecta (`adb -s sys32.net:5557 shell ...`) a mers din prima: `2409FPCC4G`
+
+De ce conteaza: agentul a scris in concluzie o "reteta" gresita (disconnect + connect pentru
+ca "tunelul cade"), care e placebo si trimite depanarea in locul gresit. `disconnect`+`connect`
+"repara" si cand cauza era sintaxa - de aceea pare ca merge.
+
+Remedieri:
+1. **Prompt de sistem** (`agent.py`, blocul `DISCIPLINE`): secțiune noua `<adb_targeting>`:
+   `-s` INAINTE de subcomanda, formele invalide enumerate, si regula ca `error: closed` /
+   `device offline` NU dovedesc o cadere de retea - se reincearca intai cu `-s` si `adb devices -l`.
+2. **Skill nou** `skills/adb-multi-device-targeting/SKILL.md`: tabel cu fiecare forma gresita si
+   eroarea ei exacta, forma corecta, recuperarea reala, capcana variabilei despicate de shell pe `:`
+   (pune `"$S"` intre ghilimele) si verificarea de 3 pasi inainte de a raporta o instabilitate.
+
+Documentatie: CHANGELOG (aici) + README (lista de skill-uri).
+
 ## 2026-11-08 - bridge_call: doua bridge-uri, doua protocoale; tunelul POCO->VPS functioneaza
 
 `/tunnel on` scris in aplicatie nu pornea niciodata tunelul. Cauza nu era tunelul, ci
