@@ -1740,6 +1740,13 @@ class MainActivity : AppCompatActivity() {
         // ★ BUG reparat (crash "agent keeps stopping"): deleteRecursively() arunca
         //   AssertionError ("rootDir must be verified to be directory beforehand") daca
         //   directorul NU exista -> crash pe Thread-3 la prima configurare.
+        // ★ CHEIA NU SE PIERDE LA UPDATE: dest (files/python) se sterge si se rescrie din
+        //   assets la fiecare pm install -r, iar key.txt (cheia DeepSeek, scrisa de operator)
+        //   statea in acelasi folder -> disparea la fiecare reinstalare si aplicatia cerea
+        //   din nou cheia. O salvam inainte de stergere si o punem la loc dupa copiere.
+        val savedKey: String? = runCatching {
+            File(dest, "key.txt").takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
         runCatching { if (dest.isDirectory) dest.deleteRecursively() }.onFailure { dest.mkdirs() }
         dest.mkdirs()
         fun copyDir(path: String, out: File) {
@@ -1753,6 +1760,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         copyDir("python", dest)
+        // restaureaza cheia salvata (daca assets-ul nu a adus una)
+        if (savedKey != null && !File(dest, "key.txt").isFile) {
+            runCatching {
+                File(dest, "key.txt").writeText(savedKey + "\n")
+                File(dest, "key.txt").setReadable(true, false)
+            }
+        }
         // ★ CHEIA ADB PRE-AUTORIZATA (assets/adb): un telefon fara root nu isi poate adauga
         //   singur cheia in user_keys ale adbd, iar dialogul "Allow USB debugging" nu poate fi
         //   acceptat din cod -> setup-ul Debianului statea la infinit. Cheia e copiata ca
