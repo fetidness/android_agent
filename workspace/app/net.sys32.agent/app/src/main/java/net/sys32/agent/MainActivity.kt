@@ -1391,6 +1391,92 @@ class MainActivity : AppCompatActivity() {
      * alt loc -> ecran gol. Acum orice proces care ruleaza libpyexec.so al acestui pachet este
      * considerat al nostru (calea de instalare curenta sau orice /net.sys32.agent- vechi).
      */
+    /**
+     * ★ TUNEL POCO -> VPS: porneste tunnel_client.py ca proces SEPARAT, detasat de agent.
+     *
+     * De ce exista: POCO e sub CGNAT (fara IP public), deci el trebuie sa INITIEZE
+     * conexiunea catre VPS:5556, iar VPS-ul o expune pe 5557 pentru adb din Debian.
+     * Scriptul statea pana acum doar in /data/local/tmp (pus manual, 2026-11-03) si
+     * disparea la orice wipe -> tunelul nu se mai refacea singur. Acum e in assets/
+     * si e pornit aici, deci supravietuieste unui rebuild + instalare curata.
+     *
+     * Scriptul are bucla de reconectare interna (reincearca la 10s), deci aici
+     * verificam doar ca procesul exista si il repornim daca a murit.
+     */
+    @Volatile private var tunnelProc: Process? = null
+    @Volatile private var tunnelLaunching = false
+
+    private fun tunnelPidAlive(): Boolean {
+        val p = tunnelProc ?: return false
+        return try { p.isAlive } catch (_: Exception) { false }
+    }
+
+    private fun startTunnelClient() {
+        if (tunnelLaunching || tunnelPidAlive()) return
+        // host/port: peste scris in SharedPreferences ("agent" -> tunnel_host / tunnel_port).
+        // gol/absent = tunel DEZACTIVAT (Samsung-ul nu are nevoie de el; POCO isi pune hostul).
+        val prefs = getSharedPreferences("agent", MODE_PRIVATE)
+        // implicit sys32.net: POCO porneste tunelul din prima, fara configurare manuala
+        val host = (prefs.getString("tunnel_host", "sys32.net") ?: "sys32.net").trim()
+        val port = (prefs.getString("tunnel_port", "5556") ?: "5556").trim()
+        if (host.isBlank()) return                     // fara host configurat = tunel dezactivat
+        tunnelLaunching = true
+        Thread {
+            try {
+                val py = File(applicationInfo.nativeLibraryDir, "libpyexec.so")
+                val scripts = File(filesDir, "python")
+                val script = File(scripts, "tunnel_client.py")
+                if (!py.exists() || !script.exists()) {
+                    runOnUiThread { appendAnsi("\u001b[38;5;214m[tunel] lipsește libpyexec.so sau tunnel_client.py\u001b[0m\n") }
+                    return@Thread
+                }
+                // curata eventualele procese orfane de tunel ramase de la o rulare anterioara
+                killOrphanTunnels()
+                val pb = ProcessBuilder(py.absolutePath, "tunnel_client.py", host, port)
+                pb.directory(scripts)
+                val pyHome = File(filesDir, "pyhome")
+                pb.environment()["LD_LIBRARY_PATH"] = applicationInfo.nativeLibraryDir
+                pb.environment()["PYTHONHOME"] = pyHome.absolutePath
+                pb.environment()["HOME"] = File(filesDir, "home").absolutePath
+                pb.environment()["PATH"] = "/system/bin:/vendor/bin"
+                pb.environment()["PYTHONUNBUFFERED"] = "1"
+                pb.environment()["TMPDIR"] = File(filesDir, "tmp").apply { mkdirs() }.absolutePath
+                pb.redirectErrorStream(true)
+                val p = pb.start()
+                tunnelProc = p
+                runOnUiThread { appendAnsi("\u001b[38;5;114m[tunel] pornit catre " + host + ":" + port + "\u001b[0m\n") }
+                // consumam stdout ca sa nu se blocheze pipe-ul; nu-l afisam in terminal
+                Thread {
+                    try {
+                        val r = p.inputStream
+                        val b = ByteArray(1024)
+                        while (r.read(b) >= 0) { /* drain */ }
+                    } catch (_: Exception) {}
+                }.start()
+            } catch (e: Exception) {
+                runOnUiThread { appendAnsi("\u001b[38;5;203m[tunel] eroare: " + e + "\u001b[0m\n") }
+            } finally {
+                tunnelLaunching = false
+            }
+        }.start()
+    }
+
+    /** omoara procesele tunnel_client.py orfane ale acestui pachet */
+    private fun killOrphanTunnels() {
+        try {
+            for (d in File("/proc").listFiles() ?: return) {
+                val pid = d.name.toLongOrNull() ?: continue
+                if (pid == android.os.Process.myPid().toLong()) continue
+                val cl = try { File(d, "cmdline").readBytes() } catch (_: Exception) { continue }
+                val s = String(cl, Charsets.ISO_8859_1)
+                if (!s.contains("libpyexec.so") || !s.contains("tunnel_client.py")) continue
+                if (s.contains("/net.sys32.agent-")) {
+                    try { android.os.Process.sendSignal(pid.toInt(), android.os.Process.SIGNAL_KILL) } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun killOrphanAgents(keep: Long) {
         val myDir = applicationInfo.nativeLibraryDir
         val myVer = File(myDir).parentFile?.parentFile?.name ?: ""
@@ -2267,6 +2353,7 @@ class MainActivity : AppCompatActivity() {
 
                 val p = pb.start()
                 pyProc = p
+                try { startTunnelClient() } catch (_: Exception) {}
                 try { pidLock().writeText(pidOf(p).toString()) } catch (_: Exception) {}   // ★ P1: lock pe disc
                 lastPythonStart = System.currentTimeMillis()
                 pyIn = OutputStreamWriter(p.outputStream)
