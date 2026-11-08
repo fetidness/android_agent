@@ -182,10 +182,41 @@ class AndroidBridge(
             "ui" -> ui(action, p)
             "notif" -> notif(action, p)
             "ime" -> ime(action, p)
+            "tunnel" -> tunnel(action, p)
             "vpn" -> vpn(action, p)
             "capture" -> capture(action, p)
             "guard" -> guard(action, p)
             else -> JSONObject().put("ok", false).put("error", "unknown tool: $tool")
+        }
+    }
+
+    /**
+     * Controlul tunelului POCO -> VPS (comanda /tunnel din agent).
+     *
+     * Pornirea NU e automata intentionat: daca POCO si Samsung ar porni amandoua
+     * tunelul catre acelasi VPS, s-ar bate pe portul 5557 si s-ar deconecta reciproc.
+     * Deci se activeaza EXPLICIT, pe telefonul dorit.
+     */
+    private fun tunnel(action: String, p: JSONObject): JSONObject {
+        val hostArg = p.optString("host", "").trim()
+        val portArg = p.optString("port", "").trim()
+        return when (action.lowercase()) {
+            "on", "start" -> JSONObject()
+                .put("ok", AgentTunnel.start(ctx, hostArg.ifBlank { null }, portArg.ifBlank { null }))
+                .put("action", "on")
+                .put("host", AgentTunnel.host(ctx))
+                .put("port", AgentTunnel.port(ctx))
+                .put("running", AgentTunnel.isRunning())
+            "off", "stop" -> {
+                AgentTunnel.stop()
+                JSONObject().put("ok", true).put("action", "off").put("running", false)
+            }
+            "status" -> JSONObject().put("ok", true)
+                .put("running", AgentTunnel.isRunning())
+                .put("host", AgentTunnel.host(ctx))
+                .put("port", AgentTunnel.port(ctx))
+                .put("pid", AgentTunnel.pid())
+            else -> JSONObject().put("ok", false).put("error", "tunnel: action must be on|off|status")
         }
     }
 

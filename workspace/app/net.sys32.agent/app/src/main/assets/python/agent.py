@@ -6343,6 +6343,8 @@ if __name__ == "__main__":
             print(G+"     /verbose            toggle full code/output of each step"+N)
             print(G+"     /nospin             NO live line at all: clean scrollback (best on a phone)"+N)
             print(G+"     /reset              erase the conversation history"+N)
+            print(G+"     /tunnel [on|off]    start/stop the POCO->VPS reverse tunnel (default OFF:"
+                    " if both phones start it they fight over the same port)"+N)
             print(G+"     /heal               repair the environment (0 tokens): launchers, shadowed packages, pip.conf"+N)
             print(G+"     /audit              what is broken right now, without repairing (0 tokens)"+N)
             print(G+"     /selfheal           show/hide the \"environment healthy\" line at startup (0 tokens)"+N)
@@ -6530,6 +6532,39 @@ if __name__ == "__main__":
             for _n in _sk: print(G+"     - "+_n+N)
             if not _sk: print(OF+"     (none yet - the agent writes them itself after non-trivial tasks)"+N)
             else: print(G+"   /skill <nume> loads one and puts it in the context."+N)
+            continue
+
+        # ★ /tunnel: controlul tunelului POCO -> VPS. NU e automat, pentru ca daca
+        # POCO si Samsung ar porni amandoua tunelul catre acelasi VPS, s-ar bate pe
+        # portul 5557 si s-ar deconecta reciproc. Se activeaza explicit, pe telefonul
+        # care trebuie sa fie accesibil de la distanta.
+        if q.strip().lower().startswith("/tunnel"):
+            _t = q.strip().split()
+            _act = _t[1].lower() if len(_t) > 1 else "status"
+            if _act in ("on", "start"):
+                _kw = {}
+                if len(_t) > 2:
+                    _kw["host"] = _t[2]
+                if len(_t) > 3:
+                    _kw["port"] = _t[3]
+                _r = bridge_call("tunnel", "on", **_kw)
+                if _r.get("ok"):
+                    print(G + "   [tunel] PORNIT -> " + str(_r.get("host")) + ":" + str(_r.get("port")) + N)
+                    print(G + "   [tunel] de pe alta masina: adb connect <vps>:5557" + N)
+                else:
+                    print(OF + "   [tunel] NU a pornit: " + str(_r.get("error", "host lipsa sau script lipsa")) + N)
+                    print(OF + "   [tunel] seteaza hostul: /tunnel on <vps-ul-tau> 5556" + N)
+            elif _act in ("off", "stop"):
+                _r = bridge_call("tunnel", "off")
+                print(G + "   [tunel] OPRIT" + N)
+            else:
+                _r = bridge_call("tunnel", "status")
+                _run = _r.get("running")
+                _col = G if _run else OF
+                print(_col + "   [tunel] " + ("ACTIV" if _run else "oprit") + " | host=" +
+                      str(_r.get("host") or "(nesetat)") + " port=" + str(_r.get("port")) + N)
+                if not _run:
+                    print(G + "   [tunel] porneste cu: /tunnel on <vps-ul-tau> 5556" + N)
             continue
         if q=="/learn":
             do_learn("/learn"); continue
