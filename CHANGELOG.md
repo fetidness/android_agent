@@ -1,3 +1,59 @@
+## 2026-11-08 - bridge_call: doua bridge-uri, doua protocoale; tunelul POCO->VPS functioneaza
+
+`/tunnel on` scris in aplicatie nu pornea niciodata tunelul. Cauza nu era tunelul, ci
+clientul: `bridge_call()` citea portul din `dshell.port` (DShell) si ii trimitea
+protocolul NOU `{"tool","action","params"}`. DShell vorbeste doar `{"cmd","arg"}`, deci
+raspundea `{"ok":false,"err":"[] unknown tool: "}` pentru ORICE tool - inclusiv pentru
+cele care existau. Agentul interpreta asta ca "bridge-ul nu are tool-ul tunnel".
+
+Confuzia de fond: aplicatia expune DOUA servere, cu tool-uri si protocoale diferite.
+
+| | AndroidBridge | DShell |
+|---|---|---|
+| fisier port | `files/bridge.port` | `files/tmp/dshell.port` |
+| protocol | `{"tool","action","params"}` | `{"cmd","arg"}` |
+| tool-uri | tunnel, vpn, battery, device, camera, ... | orice cmd nativ + `sh` (uid 2000) + `debian` (proot) |
+| `sh` | `unknown tool: sh` | `id -u` -> 2000 |
+
+Masurat pe POCO inainte de fix:
+```
+46500 (DShell)  + protocol nou    -> {"ok": false, "err": "[] unknown tool: "}
+35231 (ABridge) + protocol nou    -> {"ok":true,"running":true,...}
+```
+Deci DShell e superset functional (`_dshell_handle` ruteaza numele necunoscute catre
+`android_bridge`, iar `{"cmd":"tunnel","arg":"{\"action\":\"status\"}"}` intoarce
+`{"ok":true,"running":true}`), DAR numai daca i se vorbeste protocolul lui.
+
+Fix (`agent.py`, commit `5cdf28d`): `bridge_call` incearca acum AMBELE bridge-uri si, pentru
+DShell, ambele protocoale, cu fallback automat pe `unknown tool`. Ordinea nu mai conteaza.
+Functii noi: `_port_files()`, `_read_port()`, `_bridge_candidates()`, `_bridge_send(legacy=)`.
+`_bridge_port()` ramane pentru compatibilitate si prefera AndroidBridge.
+
+Verificat pe POCO, dupa rebuild complet si instalare de la zero (`pm uninstall` inainte):
+```
+candidati: [('abridge', 46829), ('dshell', 46500)]
+tunnel  -> abridge        ok
+vpn     -> abridge        ok
+device  -> abridge        ok
+sh      -> dshell/legacy  ok   (out: LEGACY_OK)
+```
+
+Tunelul POCO->VPS, cap-coada, masurat:
+- `[tunel] PORNIT -> <vps-ul-tau>:5556` afisat de aplicatie la pornire
+- proces `libpyexec.so tunnel_client.py <vps-ul-tau> 5556`
+- de pe host: `adb connect <vps-ul-tau>:5557` -> `connected`
+- `adb -s <vps-ul-tau>:5557 shell` -> `2409FPCC4G`, `uid 2000`, `13.7` din Debian
+
+Corectie fata de concluzia anterioara: adbd-ul POCO NU e defect. Il declarasem asa pentru ca
+trimiteam handshake ADB scris de mana (`0008host::\0` sau un `CNXN` construit manual) si
+primeam timeout; cu `adb connect` real acelasi adbd raspunde din prima. Handshake-ul manual
+pe Android 16+ cere structura exacta a pachetului de 24 B - un timeout pe el nu dovedeste
+nimic despre adbd.
+
+APK: 3 080 310 839 B, sha256 `c8787c8a7a2dc4b71d1e37f64588aded27b3c5c5b25457b7ca470e29d39c1eed`.
+Documentatie: skill `agent-bridge-port-and-protocol` rescris cu tabelul corectat, fixul dovedit
+si capcana handshake-ului adbd.
+
 ## 2026-11-07 - scraperul verificat la capacitate maxima: 15/15 moduri, 11/11 dependinte
 
 Verificare completa a scraperului propriu al agentului (`scrape`), nu doar "fisierul exista".

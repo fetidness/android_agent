@@ -7367,3 +7367,102 @@ din ultimul `guard_observe`.
 `sha256 88c7e56eae025d171c8de53310943e47a4af041b5311ec16b6470beaab5a8e34` - identic cu fisierul
 local. **Regula neschimbata:** copia canonica e in `src/main/assets/python/`; cea din
 `app/build/intermediates/.../mergeDebugAssets/` e artefact Gradle si se suprascrie la build.
+
+## Etapa 95 - DOUA bridge-uri, DOUA protocoale; tunelul POCO->VPS cap-coada (`agent.py`, `AgentTunnel.kt`)
+
+Simptom raportat: `/tunnel on` scris in aplicatie nu pornea tunelul. Tunelul insusi era sanatos.
+
+### Cauza
+
+`bridge_call()` lua portul din `_bridge_port()`, care citea **`dshell.port`** (DShell), si ii
+trimitea protocolul NOU:
+
+```python
+{"tool": tool, "action": action, "params": params2}      # protocol AndroidBridge
+```
+
+DShell vorbeste insa **`{"cmd": tool, "arg": ...}`**. Trimis cu protocolul nou, raspunde
+`{"ok": false, "err": "[] unknown tool: "}` pentru ORICE tool, inclusiv pentru cele care
+existau (`device`, `battery`). Agentul citea asta ca "bridge-ul nu are tool-ul tunnel".
+
+Masurat pe POCO inainte de fix:
+
+```
+46500 (DShell)    + {"tool":"tunnel","action":"status"}  -> {"ok": false, "err": "[] unknown tool: "}
+35231 (AndroidBridge) + acelasi payload                  -> {"ok":true,"running":true,...}
+```
+
+### Cele doua servere
+
+| | AndroidBridge (`AndroidBridge.kt`) | DShell (`_dshell_serve` in `agent.py`) |
+|---|---|---|
+| fisier port | `files/bridge.port` | `files/tmp/dshell.port` |
+| protocol | `{"tool","action","params"}` | `{"cmd","arg"}` |
+| `ping` | unknown tool | `pong` |
+| `sh` / `debian` | **nu exista** (`unknown tool: sh`) | uid 2000 / proot rootfs |
+| `tunnel`, `vpn`, `camera` | nativ | rutate catre `android_bridge` (**functioneaza**, dar numai cu `{"cmd",...}`) |
+
+DShell e deci superset FUNCTIONAL (ruteaza numele necunoscute catre `android_bridge`), dar
+numai daca i se vorbeste protocolul lui. Ordinea fisierelor de port nu rezolva nimic: orice
+ordine fixa rupe unul dintre cazuri.
+
+### Fix (commit `5cdf28d`)
+
+```python
+def _bridge_candidates(force=False):   # [("abridge", <bridge.port>), ("dshell", <dshell.port>)]
+def _bridge_send(port, tool, action, params2, legacy=False):   # legacy -> {"cmd","arg"}
+def bridge_call(tool, action="", **params):
+    for force in (False, True):                    # al doilea tur: reia porturile de la zero
+        for nm, port in _bridge_candidates(force):
+            for legacy in ((False, True) if nm == "dshell" else (False,)):
+                r = _bridge_send(port, tool, action, params2, legacy)
+                if "unknown tool" not in str(r.get("err","")): return r
+```
+
+`_bridge_port()` ramane pentru compatibilitate si prefera acum AndroidBridge.
+
+Rezultat pe POCO, instalare curata (`pm uninstall` inainte, apoi `firstInstallTime ==
+lastUpdateTime`):
+
+```
+candidati: [('abridge', 46829), ('dshell', 46500)]
+tunnel  -> abridge        ok
+vpn     -> abridge        ok
+device  -> abridge        ok
+sh      -> dshell/legacy  ok   (out: LEGACY_OK)
+```
+
+### Tunelul, cap-coada
+
+```
+POCO (CGNAT, adresa privata a operatorului) --out--> VPS:5556 control   -->  VPS:5557 public --> adb client
+```
+
+- client: `assets/python/tunnel_client.py`, pornit de `AgentTunnel.start()` prin
+  `libpyexec.so tunnel_client.py <host> <port>`; bucla de reconectare e in script
+- server: `~/tunnel_server.py` pe VPS (control 5556, public 5557); la fiecare conexiune
+  publica trimite `NEW`, clientul deschide un al doilea socket `DATA` pe 5556 si il pipeaza
+  la `127.0.0.1:5555` (adbd-ul propriu)
+- pornire **explicita** (`/tunnel on <vps-ul-tau> 5556`), intentionat: doua telefoane catre
+  acelasi VPS s-ar bate pe 5557
+
+Dovada completa, 2026-11-08:
+```
+[tunel] PORNIT -> <vps-ul-tau>:5556                     (afisat de aplicatie)
+libpyexec.so tunnel_client.py <vps-ul-tau> 5556         (proces viu)
+adb connect <vps-ul-tau>:5557 -> connected
+adb -s <vps-ul-tau>:5557 shell -> 2409FPCC4G / uid 2000 / Debian 13.7
+```
+
+### Corectie importanta (concluzie retrasa)
+
+Intr-o sesiune anterioara am declarat adbd-ul POCO "defect / blocat de MIUI" pentru ca
+primeam timeout la handshake. Gresit: trimiteam `0008host::\0` (protocol v1) sau un `CNXN`
+construit manual. Cu `adb connect` real, acelasi adbd a raspuns din prima. Un timeout pe un
+pachet scris de mana pe Android 16+ nu dovedeste nimic despre adbd.
+
+### Capcana de operare
+
+`pm install -r` reextrage assets-urile si **sterge `files/python/`**, deci si `key.txt`
+(cheia DeepSeek). Dupa fiecare update trebuie rescrisa.
+

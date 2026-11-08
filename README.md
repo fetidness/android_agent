@@ -1364,12 +1364,64 @@ adb shell run-as net.sys32.agent ls files/python/agent.py
 adb shell run-as net.sys32.agent ls files/pyhome/.stdlib_ok
 
 # 4. the servers answer (from the app's terminal)
-cat /data/data/net.sys32.agent/files/bridge.port    # AndroidBridge port (always, after setup)
-cat /data/data/net.sys32.agent/files/dshell.port    # DShell port (appears when the agent starts)
+cat /data/data/net.sys32.agent/files/bridge.port        # AndroidBridge port (after setup)
+cat /data/data/net.sys32.agent/files/tmp/dshell.port    # DShell port (when the agent starts)
+# NOTE: the two speak DIFFERENT protocols and have DIFFERENT tools:
+#   AndroidBridge -> {"tool","action","params"}    tunnel, vpn, camera, battery, ...
+#   DShell        -> {"cmd","arg"}                 any native cmd + sh (uid 2000) + debian
+# Sending {"tool":...} to DShell answers "unknown tool" even for tools that exist.
 
 # 5. the toolchain is functional (from the app's terminal)
 toolchain selftest        # -> ok for C, C++, Python ext
 ```
+
+---
+
+## Remote access: the POCO -> VPS reverse tunnel
+
+A phone on mobile data sits behind CGNAT, so nothing can connect *to* it. The tunnel
+inverts that: the phone dials out to a VPS, and the VPS exposes it back on a public port.
+
+```
+POCO --out--> VPS:5556 (control)  -->  VPS:5557 (public) --> adb client
+```
+
+Start it **explicitly**, from the app terminal (never automatic: two phones pointed at the
+same VPS would fight over port 5557):
+
+```
+/tunnel on <vps-ul-tau> 5556
+/tunnel status
+/tunnel off
+```
+
+Then, from any machine that can reach the VPS:
+
+```bash
+adb connect <vps-ul-tau>:5557
+adb -s <vps-ul-tau>:5557 shell 'getprop ro.product.model; id -u'
+# -> 2409FPCC4G
+# -> 2000
+```
+
+What is verified working (POCO, 2026-11-08): `/tunnel on` prints `[tunel] PORNIT ->
+<vps-ul-tau>:5556`, the process `libpyexec.so tunnel_client.py <vps-ul-tau> 5556` stays alive,
+and `adb connect ...:5557` gives a full uid-2000 shell through the internet.
+
+Server side (`~/tunnel_server.py` on the VPS): port 5556 is the control channel the phone
+opens, 5557 is what an adb client connects to. Per connection the server sends `NEW` to the
+client, the client opens a second 5556 socket marked `DATA` and pipes it to its own
+`127.0.0.1:5555` (adbd). The client comes with the app (`assets/python/tunnel_client.py`).
+
+Pitfalls:
+- `/tunnel on` needs the **AndroidBridge** (`files/bridge.port`), not DShell. Until commit
+  `5cdf28d` the call went to DShell with the wrong protocol and every tool answered
+  `unknown tool`; the tunnel looked broken while it was fine.
+- Do not hand-write the ADB handshake (`0008host::` / a manual `CNXN`) to test adbd on
+  Android 16: a timeout there proves nothing. Use `adb connect`, which speaks the real
+  protocol.
+- Regranting the DeepSeek key after any `pm install -r`: re-extracting assets wipes
+  `files/python/`, including `key.txt`.
 
 ---
 
