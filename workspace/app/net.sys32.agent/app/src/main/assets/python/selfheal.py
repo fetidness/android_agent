@@ -323,6 +323,60 @@ def _fix_adbkeys():
     return "adb/tls keys"
 
 
+# ---- UPDATE BLOCK (OEM firewall chain) -------------------------------------
+# Lantul FIREWALL_CHAIN_OEM_DENY_3 NU supravietuieste unui reboot si se pierde si
+# la reinstalarea APK-ului. De aceea blocarea pachetelor de update Samsung se
+# RE-APLICA la fiecare pornire (faza startup), idempotent.
+# ★ NICIODATA net.sys32.agent in lista deny: ar taia reteaua agentului insusi,
+# iar uid-ul aplicatiei se SCHIMBA la reinstalare (10426 -> 10464 observat),
+# deci un rollback scris cu uid vechi nu mai atinge aplicatia noua.
+BLOCK_PKGS = (
+    "com.samsung.android.app.updatecenter",
+    "com.samsung.android.mdm",
+    "com.samsung.android.sm.devicesecurity",
+    "com.sec.enterprise.knox.cloudmdm.smdms",
+    "com.google.android.configupdater",
+)
+
+
+def _fw_sh(cmd):
+    """Ruleaza o comanda de firewall ca uid 2000 (prin adb_client).
+
+    ★ NU folosi subprocess: procesul aplicatiei NU are uid 2000, iar
+    `cmd connectivity ...` intoarce rc=255 cu stdout gol (masurat) - de aici
+    un check care raporta mereu "chain_off" desi lantul era pornit.
+    """
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import adb_client as _ac
+        return (_ac.shared().shell(cmd) or "").strip()
+    except Exception:
+        return ""
+
+
+def _chk_updateblock():
+    """Probleme = lantul oprit SAU vreun pachet din lista nu e 'deny'."""
+    out = _fw_sh("cmd connectivity get-chain3-enabled")
+    if "enabled" not in out or "disabled" in out:
+        return ["chain_off"]
+    bad = []
+    for p in BLOCK_PKGS:
+        r = _fw_sh("cmd connectivity get-package-networking-enabled " + p)
+        if ":deny" not in r:
+            bad.append(p)
+    return bad
+
+
+def _fix_updateblock():
+    """Re-aplica blocarea. Nu atinge niciodata net.sys32.agent."""
+    _fw_sh("cmd connectivity set-package-networking-enabled true net.sys32.agent")
+    _fw_sh("cmd connectivity set-chain3-enabled true")
+    for p in BLOCK_PKGS:
+        _fw_sh("cmd connectivity set-package-networking-enabled false " + p)
+    _fw_sh("cmd connectivity set-package-networking-enabled true net.sys32.agent")
+    return "update-block"
+
+
 def _chk_rust():
     """★ LACUNA raportata de agent (testat: a rupt rustc, heal a zis "nothing to repair").
 
@@ -367,6 +421,7 @@ def _fix_rust():
 INVARIANTS = (
     ("launchers", ("startup", "build", "error", "full"), _chk_launchers, _fix_launchers),
     ("rust_launcher", ("startup", "build", "error", "full"), _chk_rust, _fix_rust),
+    ("update_block", ("startup", "full"), _chk_updateblock, _fix_updateblock),
     ("shadowed", ("startup", "build", "error", "full"), _chk_shadow, _fix_shadow),
     ("dirs", ("startup", "build", "error", "full"), _chk_dirs, _fix_dirs),
     ("ld_path", ("startup", "build", "error", "full"), _chk_ld, _fix_ld),
