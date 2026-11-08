@@ -2351,73 +2351,132 @@ def run_androidapi_tool(action="battery", limit=5):
 # Bridge-ul ruleaza in procesul aplicatiei -> reflexie, senzori live, orice serviciu.
 # ---------------------------------------------------------------------------
 _BRIDGE_STATE = {"port": None}
+# Bridge-urile expuse de aplicatie. Sunt DOUA si au tool-uri DIFERITE:
+#   AndroidBridge (files/bridge.port) -> tunnel, vpn, capture, guard, sensors, camera, ...
+#   DShell        (tmp/dshell.port)   -> orice cmd nativ + sh (uid 2000) + debian (proot)
+# DE CE E NEVOIE DE AMBELE: /tunnel on scria doar catre DShell si primea
+# "unknown tool: tunnel" (tool-ul exista doar in AndroidBridge), deci tunelul nu
+# pornea niciodata din aplicatie. Acum se incearca ambele, iar daca unul raspunde
+# "unknown tool" se reincearca automat pe celalalt -> ordinea nu mai conteaza.
+_BRIDGE_PORTS = {"abridge": None, "dshell": None}
 
-def _bridge_port(force=False):
-    """Portul DShell (canalul CANONIC), citit din dshell.port.
-
-    Exista si AndroidBridge pe bridge.port, dar DShell il include (orice cmd ajunge
-    la tool-urile native) si adauga `sh` (uid 2000) + `debian` (proot). O singura cale.
-    """
-    if _BRIDGE_STATE["port"] and not force:
-        return _BRIDGE_STATE["port"]
+def _port_files():
+    """{nume: [fisiere candidate]} pentru fiecare bridge, in ordinea de preferinta."""
     import os as _os
-    cands = []
+    base = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+    d = {
+        "abridge": [_os.path.join(base, "bridge.port")],
+        "dshell": [
+            "/storage/emulated/0/Download/Agent/workspace/dshell.port",
+            "/data/local/tmp/dshell.port",
+            _os.path.join(base, "tmp", "dshell.port"),
+        ],
+    }
     env = _os.environ.get("DSHELL_PORT_FILE")
     if env:
-        cands.append(env)
-    base = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-    cands += [
-        "/storage/emulated/0/Download/Agent/workspace/dshell.port",
-        "/data/local/tmp/dshell.port",
-        _os.path.join(base, "tmp", "dshell.port"),
-    ]
-    for c in cands:
+        d["dshell"].insert(0, env)
+    return d
+
+def _read_port(name, force=False):
+    """Portul unui bridge anume (None daca fisierul lipseste/rupt)."""
+    if _BRIDGE_PORTS.get(name) and not force:
+        return _BRIDGE_PORTS[name]
+    import os as _os
+    for f in _port_files().get(name, []):
         try:
-            if c and _os.path.exists(c):
-                v = open(c).read().strip()
+            if f and _os.path.exists(f):
+                v = open(f).read().strip()
                 if v.isdigit():
-                    _BRIDGE_STATE["port"] = int(v)
-                    return _BRIDGE_STATE["port"]
+                    _BRIDGE_PORTS[name] = int(v)
+                    return int(v)
         except Exception:
             pass
-    raise RuntimeError("bridge.port negasit (incercat: %s)" % ", ".join(cands))
+    return None
 
+def _bridge_port(force=False):
+    """Portul bridge-ului PREFERAT (AndroidBridge intai, apoi DShell).
+
+    Pastrat pentru compatibilitate: codul vechi chema doar functia asta.
+    bridge_call() insa le incearca pe amandoua si face fallback pe tool.
+    """
+    if force:
+        _BRIDGE_PORTS["abridge"] = _BRIDGE_PORTS["dshell"] = None
+    for nm in ("abridge", "dshell"):
+        v = _read_port(nm, force)
+        if v:
+            return v
+    raise RuntimeError("niciun bridge gasit (incercat: bridge.port, dshell.port)")
+
+def _bridge_candidates(force=False):
+    """[(nume, port)] in ordinea de incercare, fara duplicate."""
+    out = []
+    for nm in ("abridge", "dshell"):
+        v = _read_port(nm, force)
+        if v and all(v != p for _, p in out):
+            out.append((nm, v))
+    if not out:
+        raise RuntimeError("niciun bridge gasit (bridge.port + dshell.port)")
+    return out
+
+def _bridge_send(port, tool, action, params2, _sock, _json, legacy=False):
+    """Trimite o cerere. legacy=True vorbeste protocolul VECHI al DShell ({cmd,arg})."""
+    s = _sock.create_connection(("127.0.0.1", port), timeout=60)
+    try:
+        if legacy:
+            arg = params2.get("expr", "")
+            if not arg:
+                arg = _json.dumps(params2, ensure_ascii=False) if params2 else ""
+            req = {"cmd": tool, "arg": arg}
+        else:
+            # ★ PROTOCOLUL AndroidBridge (AndroidBridge.kt handle()):
+            #   {"tool": <nume>, "action": <actiune>, "params": {<restul>}}
+            req = {"tool": tool, "action": action, "params": params2}
+        s.sendall((_json.dumps(req, ensure_ascii=False) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            ch = s.recv(65536)
+            if not ch:
+                break
+            buf += ch
+        if not buf:
+            raise RuntimeError("raspuns gol de la bridge")
+        return _json.loads(buf.decode("utf-8", "replace"))
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
 
 def bridge_call(tool, action="", **params):
-    """O cerere catre AndroidBridge; intoarce dict-ul brut de raspuns."""
+    """O cerere catre bridge; intoarce dict-ul brut de raspuns.
+
+    Cele doua bridge-uri vorbesc PROTOCOALE DIFERITE si au tool-uri DIFERITE:
+      AndroidBridge (bridge.port) -> {"tool","action","params"} : tunnel, vpn, battery, ...
+      DShell        (dshell.port) -> {"cmd","arg"}              : orice cmd nativ, sh, debian
+    Se incearca toate combinatiile pana una raspunde ceva util. Asa `/tunnel on`
+    ajunge la AndroidBridge, iar `sh`/`debian` ajung la DShell, fara ordine fixa.
+    """
     import socket as _sock, json as _json
-    def _once():
-        p = _bridge_port()
-        s = _sock.create_connection(("127.0.0.1", p), timeout=60)
-        try:
-            # ★ PROTOCOLUL BRIDGE-ULUI (AndroidBridge.kt handle()):
-            #   {"tool": <nume>, "action": <actiune>, "params": {<restul>}}
-            # Vechiul {"cmd","arg"} NU mai e citit de build-ul curent -> orice tool
-            # intorcea gol si parea ca "bridge-ul nu merge".
-            params2 = dict(params)
-            if "args" in params2:
-                # sh/debian/eval primesc continutul brut in param "expr"
-                params2["expr"] = str(params2.pop("args"))
-            s.sendall((_json.dumps({"tool": tool, "action": action, "params": params2}) + "\n").encode())
-            buf = b""
-            while not buf.endswith(b"\n"):
-                ch = s.recv(65536)
-                if not ch:
-                    break
-                buf += ch
-            if not buf:
-                raise RuntimeError("raspuns gol de la bridge")
-            return _json.loads(buf.decode("utf-8", "replace"))
-        finally:
-            try:
-                s.close()
-            except Exception:
-                pass
-    try:
-        return _once()
-    except Exception:
-        _bridge_port(force=True)
-        return _once()
+    params2 = dict(params)
+    if "args" in params2:
+        # sh/debian/eval primesc continutul brut in param "expr"
+        params2["expr"] = str(params2.pop("args"))
+    last = None
+    for force in (False, True):
+        for nm, port in _bridge_candidates(force):
+            for legacy in ((False, True) if nm == "dshell" else (False,)):
+                try:
+                    r = _bridge_send(port, tool, action, params2, _sock, _json, legacy)
+                except Exception as e:
+                    last = {"ok": False, "error": type(e).__name__ + ": " + str(e)[:160], "bridge": nm}
+                    continue
+                err = str(r.get("err") or r.get("error") or "")
+                if "unknown tool" in err:
+                    last = r
+                    continue
+                r.setdefault("bridge", nm + ("/legacy" if legacy else ""))
+                return r
+    return last or {"ok": False, "error": "no bridge reachable"}
 
 
 def run_bridge_tool(action="battery", expr=None):
