@@ -2390,22 +2390,15 @@ def bridge_call(tool, action="", **params):
         p = _bridge_port()
         s = _sock.create_connection(("127.0.0.1", p), timeout=60)
         try:
-            # comenzile care vor arg ca STRING BRUT (nu JSON): sh, debian, eval
-            if "args" in params:
-                arg = str(params["args"])
-            elif action == "eval" and "expr" in params:
-                e = params["expr"]
-                arg = _json.dumps(e) if isinstance(e, dict) else str(e)
-            elif params:
-                payload = dict(params)
-                if action:
-                    payload["action"] = action
-                arg = _json.dumps(payload)
-            elif action:
-                arg = _json.dumps({"action": action})
-            else:
-                arg = ""
-            s.sendall((_json.dumps({"cmd": tool, "arg": arg}) + "\n").encode())
+            # ★ PROTOCOLUL BRIDGE-ULUI (AndroidBridge.kt handle()):
+            #   {"tool": <nume>, "action": <actiune>, "params": {<restul>}}
+            # Vechiul {"cmd","arg"} NU mai e citit de build-ul curent -> orice tool
+            # intorcea gol si parea ca "bridge-ul nu merge".
+            params2 = dict(params)
+            if "args" in params2:
+                # sh/debian/eval primesc continutul brut in param "expr"
+                params2["expr"] = str(params2.pop("args"))
+            s.sendall((_json.dumps({"tool": tool, "action": action, "params": params2}) + "\n").encode())
             buf = b""
             while not buf.endswith(b"\n"):
                 ch = s.recv(65536)
@@ -6548,11 +6541,19 @@ if __name__ == "__main__":
                 if len(_t) > 3:
                     _kw["port"] = _t[3]
                 _r = bridge_call("tunnel", "on", **_kw)
+                if "unknown tool" in str(_r.get("error", "")):
+                    print(OF + "   [tunel] bridge-ul acestei versiuni NU are tool 'tunnel'" + N)
+                    print(OF + "   [tunel] instalati APK-ul nou pe acest telefon" + N)
+                    continue
                 if _r.get("ok"):
                     print(G + "   [tunel] PORNIT -> " + str(_r.get("host")) + ":" + str(_r.get("port")) + N)
                     print(G + "   [tunel] de pe alta masina: adb connect <vps>:5557" + N)
                 else:
-                    print(OF + "   [tunel] NU a pornit: " + str(_r.get("error", "host lipsa sau script lipsa")) + N)
+                    _err = _r.get("error")
+                    if not _err:
+                        _err = ("host nesetat (da: /tunnel on <vps-ul-tau> 5556)" if not _r.get("host")
+                                else "script lipsa: files/python/tunnel_client.py nu e in APK")
+                    print(OF + "   [tunel] NU a pornit: " + str(_err) + N)
                     print(OF + "   [tunel] seteaza hostul: /tunnel on <vps-ul-tau> 5556" + N)
             elif _act in ("off", "stop"):
                 _r = bridge_call("tunnel", "off")
