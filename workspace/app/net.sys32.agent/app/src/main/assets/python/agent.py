@@ -396,7 +396,7 @@ def api_y():
     p=PROVIDERS[SEL["provider"]]
     k=_pkey()
     m=SEL.get("model") or p["models"][0]["id"]
-    if not k and SEL["provider"]!="deepseek":
+    if not k:
         if not FALLBACK_NOTE["done"]:
             FALLBACK_NOTE["done"]=True
             # constantele de culoare (OF/N) sunt definite mai jos in fisier -> le iau defensiv
@@ -422,6 +422,12 @@ def _save_key(prov, key):
     return ""
 def api_headers(prov=None):
     return {"Authorization":"Bearer "+(_pkey(prov) or K),"Content-Type":"application/json"}
+def think_field(prov=None):
+    """The `thinking` block is a DeepSeek extension: the Meta endpoint rejects it with
+    HTTP 400 "unknown parameter `thinking`", so it is sent ONLY to DeepSeek. Returns a dict
+    to merge into any request body, or {} when the provider does not support it."""
+    if (prov or SEL["provider"]) != "deepseek": return {}
+    return {"thinking":{"type":os.environ.get("DS_THINKING","disabled")}}
 _load_sel()
 
 MEM=os.path.join(HOME_DIR,"memory.md")   # memoria sta in radacina (langa context.json)
@@ -1687,8 +1693,8 @@ def vision(path,prompt,max_tokens=None):
     mt=int(max_tokens or os.environ.get("DS_VISION_MAXTOK","4000"))
     msg=[{"role":"user","content":[{"type":"text","text":prompt or "Describe exactly what this image shows."},
           {"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+b}}]}]
-    body={"model":_AM[2],"messages":msg,"max_tokens":mt,
-          "thinking":{"type":os.environ.get("DS_VISION_THINKING","disabled")}}
+    body={"model":_AM[2],"messages":msg,"max_tokens":mt}
+    if think_field(): body["thinking"]={"type":os.environ.get("DS_VISION_THINKING","disabled")}
     r=urllib.request.Request(_AM[0],data=json.dumps(body).encode(),headers=api_headers())
     try:
         d=json.loads(urllib.request.urlopen(r,timeout=600).read())
@@ -3940,8 +3946,8 @@ def delegate_task(goal, context="", tools=None, _tools=None):
         while steps<DELEGATE_MAX_STEPS:
             steps+=1
             body={"model":_AM[2],"messages":child_m,"tools":tools_def,
-                  "max_tokens":int(os.environ.get("DS_MAXTOK","131072")),
-                  "thinking":{"type":"disabled"}}
+                  "max_tokens":int(os.environ.get("DS_MAXTOK","131072"))}
+            body.update(think_field())
             r=urllib.request.Request(_AM[0],data=json.dumps(body).encode(),
               headers=api_headers())
             try: d=json.loads(urllib.request.urlopen(r,timeout=600).read())
@@ -4141,8 +4147,8 @@ def moa_answer(question, context="", n=None, timeout=600):
         try:
             body={"model":_AM[2],
                   "messages":[{"role":"user","content":q+"\n\n(independent attempt #"+str(i+1)+")"}],
-                  "max_tokens":int(os.environ.get("DS_MOA_MAXTOK","4000")),"temperature":0.9,
-                  "thinking":{"type":"disabled"}}
+                  "max_tokens":int(os.environ.get("DS_MOA_MAXTOK","4000")),"temperature":0.9}
+            body.update(think_field())
             r=urllib.request.Request(_AM[0],data=json.dumps(body).encode(),
               headers=api_headers())
             d=json.loads(urllib.request.urlopen(r,timeout=timeout).read())
@@ -4161,7 +4167,8 @@ def moa_answer(question, context="", n=None, timeout=600):
     for i,c in enumerate(good): synth+="--- attempt "+str(i+1)+" ---\n"+c[:6000]+"\n\n"
     try:
         body={"model":_AM[2],"messages":[{"role":"user","content":synth}],
-              "max_tokens":int(os.environ.get("DS_MOA_MAXTOK","6000")),"thinking":{"type":"disabled"}}
+              "max_tokens":int(os.environ.get("DS_MOA_MAXTOK","6000"))}
+        body.update(think_field())
         r=urllib.request.Request(_AM[0],data=json.dumps(body).encode(),
           headers=api_headers())
         d=json.loads(urllib.request.urlopen(r,timeout=timeout).read())
@@ -5918,8 +5925,8 @@ def ask(messages=None, tools=None, _timeout=600):
     except Exception:
         pass
     _body={"model":_AM[2],"messages":_msgs,"tools":_tools,
-           "max_tokens":int(os.environ.get("DS_MAXTOK","131072")),
-           "thinking":{"type":os.environ.get("DS_THINKING","disabled")}}
+           "max_tokens":int(os.environ.get("DS_MAXTOK","131072"))}
+    _body.update(think_field())
     r=urllib.request.Request(_AM[0],data=json.dumps(_body).encode(),headers=api_headers())
     try:
         d=json.loads(urllib.request.urlopen(r,timeout=_timeout).read())
