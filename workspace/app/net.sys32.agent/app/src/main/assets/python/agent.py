@@ -334,6 +334,96 @@ def _load_key():
         except Exception: pass
     return ""
 K=_load_key()
+
+# ---------------- PROVIDER / MODEL (selectabil din /model) ----------------
+# Un singur punct de adevar pentru URL, cheie si model. Toate apelurile API trec
+# prin API_URL / API_KEY / API_MODEL, ca sa nu mai fie hardcodat DeepSeek in 6 locuri.
+PROVIDERS={
+ "deepseek":{
+   "label":"DeepSeek",
+   "url":"https://api.deepseek.com/chat/completions",
+   "models_url":"https://api.deepseek.com/models",
+   "keyfile":"key.txt",
+   "envkey":("DEEPSEEK_API_KEY","DS_KEY","API_KEY"),
+   "models":[
+     {"id":"deepseek-flash","desc":"V4.1-Flash-1017, 1M ctx, out 384K, thinking, ieftin + cache bun"},
+     {"id":"deepseek-v4-pro","desc":"V4-Pro-0813, 1M ctx, fara vision, ~4x mai scump"},
+   ]},
+ "meta":{
+   "label":"Meta",
+   "url":"https://api.meta.ai/v1/chat/completions",
+   "models_url":"",
+   "keyfile":"meta_key.txt",
+   "envkey":("META_API_KEY","MODEL_API_KEY"),
+   "models":[
+     {"id":"muse-ember-1.0","desc":"Ember, eficient pt volum: tools/routing/extractie, 1M ctx"},
+     {"id":"muse-spark-1.3","desc":"Spark 1.3, agentic + coding la scara, 1M ctx"},
+     {"id":"muse-wonder-1.0","desc":"Wonder (preview), cel mai capabil, scump ($4/$20 per 1M)"},
+   ]},
+}
+SEL={"provider":"deepseek"}
+def _sel_file(): return os.path.join(HOME_DIR,"model_select.json")
+def _load_sel():
+    """Ce provider/model a ales operatorul ultima data. Persista intre sesiuni."""
+    try:
+        d=json.loads(open(_sel_file(),encoding="utf-8").read())
+        p=d.get("provider") or "deepseek"
+        if p not in PROVIDERS: p="deepseek"
+        m=d.get("model") or ""
+        if m and m not in [x["id"] for x in PROVIDERS[p]["models"]]: m=""
+        SEL["provider"]=p; SEL["model"]=m
+    except Exception:
+        SEL["model"]=""
+def _save_sel():
+    try: open(_sel_file(),"w",encoding="utf-8").write(json.dumps({"provider":SEL["provider"],"model":SEL.get("model") or ""}))
+    except Exception: pass
+def _pkey(prov=None):
+    """Cheia providerului: env, apoi <filesDir>/python/<keyfile>, apoi HOME/<keyfile>."""
+    p=PROVIDERS[prov or SEL["provider"]]
+    for v in p["envkey"]:
+        if os.environ.get(v,"").strip(): return os.environ[v].strip()
+    for base in (os.path.dirname(os.path.abspath(__file__)), HOME_DIR):
+        try:
+            t=open(os.path.join(base,p["keyfile"]),encoding="utf-8").read().strip()
+            if t: return t
+        except Exception: pass
+    return ""
+FALLBACK_NOTE={"done":False}
+def api_y():
+    """(url, key, model) pentru providerul activ. Daca providerul ales nu are cheie, cade pe
+    DeepSeek ca sa nu moara sesiunea - si ANUNTA o singura data (altfel fallback-ul ar fi
+    silentios si operatorul ar crede ca vorbeste cu modelul ales)."""
+    p=PROVIDERS[SEL["provider"]]
+    k=_pkey()
+    m=SEL.get("model") or p["models"][0]["id"]
+    if not k and SEL["provider"]!="deepseek":
+        if not FALLBACK_NOTE["done"]:
+            FALLBACK_NOTE["done"]=True
+            # constantele de culoare (OF/N) sunt definite mai jos in fisier -> le iau defensiv
+            _c=globals().get("OF","") or ""; _z=globals().get("N","") or ""
+            print(_c+"   [model] "+p["label"]+" selected but NO KEY ("+p["keyfile"]+")"
+                  " - falling back to deepseek-flash"+_z)
+            print(_c+"           fix: /model "+p["models"][0]["id"]+" <key>   (saves the key and switches)"+_z)
+        dp=PROVIDERS["deepseek"]; return dp["url"], _pkey("deepseek"), "deepseek-flash"
+    return p["url"], k, m
+def _save_key(prov, key):
+    """Scrie cheia providerului in <filesDir>/python/<keyfile> cu 600. Creeaza si in HOME
+    daca directorul python nu e scriptibil. Intoarce calea scrisa sau ''."""
+    kn=PROVIDERS[prov]["keyfile"]
+    for base in (os.path.dirname(os.path.abspath(__file__)), HOME_DIR):
+        try:
+            fp=os.path.join(base,kn)
+            with open(fp,"w",encoding="utf-8") as f: f.write(key.strip())
+            try: os.chmod(fp,0o600)
+            except Exception: pass
+            return fp
+        except Exception:
+            continue
+    return ""
+def api_headers(prov=None):
+    return {"Authorization":"Bearer "+(_pkey(prov) or K),"Content-Type":"application/json"}
+_load_sel()
+
 MEM=os.path.join(HOME_DIR,"memory.md")   # memoria sta in radacina (langa context.json)
 if not os.path.exists(MEM) and os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)),"memory.md")):
     try: open(MEM,"w",encoding="utf-8").write(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"memory.md"),encoding="utf-8").read())
@@ -620,7 +710,9 @@ def ctx_check_window():
     if CTXWINDOW_VERIFIED[0]: return
     CTXWINDOW_VERIFIED[0]=True
     try:
-        r=urllib.request.Request("https://api.deepseek.com/models",headers={"Authorization":"Bearer "+K})
+        _u,_k,_m=api_y()
+        if SEL["provider"]!="deepseek": return   # /models e doar la DeepSeek
+        r=urllib.request.Request("https://api.deepseek.com/models",headers={"Authorization":"Bearer "+_k})
         d=json.loads(urllib.request.urlopen(r,timeout=20).read())
         mid=os.environ.get("DS_MODEL","deepseek-flash")
         for m in (d.get("data") or []):
@@ -1586,6 +1678,7 @@ def vision(path,prompt,max_tokens=None):
     """Sends ONE image to the same API in VISION mode, with THINKING ENABLED so the model
     really looks at the pixels (layout, alignment, what is broken) instead of guessing.
     Used by the `look` tool. Returns the model text, or an error string."""
+    _AM=api_y()   # (url, cheie, model) - providerul activ
     p=path if os.path.isabs(path) else os.path.join(os.getcwd(),path)
     if not os.path.isfile(p): return "[look] file not found: "+p
     try: b=base64.b64encode(open(p,"rb").read()).decode()
@@ -1594,10 +1687,9 @@ def vision(path,prompt,max_tokens=None):
     mt=int(max_tokens or os.environ.get("DS_VISION_MAXTOK","4000"))
     msg=[{"role":"user","content":[{"type":"text","text":prompt or "Describe exactly what this image shows."},
           {"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+b}}]}]
-    body={"model":os.environ.get("DS_MODEL","deepseek-flash"),"messages":msg,"max_tokens":mt,
+    body={"model":_AM[2],"messages":msg,"max_tokens":mt,
           "thinking":{"type":os.environ.get("DS_VISION_THINKING","disabled")}}
-    r=urllib.request.Request("https://api.deepseek.com/chat/completions",data=json.dumps(body).encode(),
-      headers={"Authorization":"Bearer "+K,"Content-Type":"application/json"})
+    r=urllib.request.Request(_AM[0],data=json.dumps(body).encode(),headers=api_headers())
     try:
         d=json.loads(urllib.request.urlopen(r,timeout=600).read())
         m=d["choices"][0]["message"]; u=d.get("usage") or {}
@@ -3839,6 +3931,7 @@ def _subagent_system(goal,context):
 def delegate_task(goal, context="", tools=None, _tools=None):
     """Runs a SUBAGENT with a fresh context on *goal*. Returns its final report as a string.
     Isolated: the child never sees the parent's conversation and cannot touch its history."""
+    _AM=api_y()   # (url, cheie, model) - providerul activ
     try:
         child_m=[{"role":"system","content":_subagent_system(goal,context)},
                  {"role":"user","content":goal}]
@@ -3846,11 +3939,11 @@ def delegate_task(goal, context="", tools=None, _tools=None):
         steps=0
         while steps<DELEGATE_MAX_STEPS:
             steps+=1
-            body={"model":os.environ.get("DS_MODEL","deepseek-flash"),"messages":child_m,"tools":tools_def,
+            body={"model":_AM[2],"messages":child_m,"tools":tools_def,
                   "max_tokens":int(os.environ.get("DS_MAXTOK","131072")),
                   "thinking":{"type":"disabled"}}
-            r=urllib.request.Request("https://api.deepseek.com/chat/completions",data=json.dumps(body).encode(),
-              headers={"Authorization":"Bearer "+K,"Content-Type":"application/json"})
+            r=urllib.request.Request(_AM[0],data=json.dumps(body).encode(),
+              headers=api_headers())
             try: d=json.loads(urllib.request.urlopen(r,timeout=600).read())
             except Exception as e:
                 return "[delegate] API error: "+e.__class__.__name__+": "+str(getattr(e,"read",lambda:b"")())[:200]
@@ -4039,18 +4132,19 @@ MOA_N=int(os.environ.get("AGENT_MOA_N","3"))
 def moa_answer(question, context="", n=None, timeout=600):
     """Ask *question* N times independently, then synthesize ONE better answer from the candidates.
     Returns a str. Uses plain chat calls (no tools) - it is a REASONING aid, not a tool runner."""
+    _AM=api_y()   # (url, cheie, model) - providerul activ
     n=int(n or MOA_N)
     q="You are one of several independent experts. Answer the question below directly and completely. "\
       "Be concrete and give your REAL reasoning, not a generic one.\n\n"+(("CONTEXT:\n"+context+"\n\n") if context else "")+"QUESTION:\n"+question
     cands=[]
     def _one(i):
         try:
-            body={"model":os.environ.get("DS_MODEL","deepseek-flash"),
+            body={"model":_AM[2],
                   "messages":[{"role":"user","content":q+"\n\n(independent attempt #"+str(i+1)+")"}],
                   "max_tokens":int(os.environ.get("DS_MOA_MAXTOK","4000")),"temperature":0.9,
                   "thinking":{"type":"disabled"}}
-            r=urllib.request.Request("https://api.deepseek.com/chat/completions",data=json.dumps(body).encode(),
-              headers={"Authorization":"Bearer "+K,"Content-Type":"application/json"})
+            r=urllib.request.Request(_AM[0],data=json.dumps(body).encode(),
+              headers=api_headers())
             d=json.loads(urllib.request.urlopen(r,timeout=timeout).read())
             return str(d["choices"][0]["message"].get("content") or "").strip()
         except Exception as e: return "[moa attempt failed: "+e.__class__.__name__+"]"
@@ -4066,10 +4160,10 @@ def moa_answer(question, context="", n=None, timeout=600):
            "Do not mention that there were several experts - just give the final answer.\n\nQUESTION:\n"+question+"\n\n")
     for i,c in enumerate(good): synth+="--- attempt "+str(i+1)+" ---\n"+c[:6000]+"\n\n"
     try:
-        body={"model":os.environ.get("DS_MODEL","deepseek-flash"),"messages":[{"role":"user","content":synth}],
+        body={"model":_AM[2],"messages":[{"role":"user","content":synth}],
               "max_tokens":int(os.environ.get("DS_MOA_MAXTOK","6000")),"thinking":{"type":"disabled"}}
-        r=urllib.request.Request("https://api.deepseek.com/chat/completions",data=json.dumps(body).encode(),
-          headers={"Authorization":"Bearer "+K,"Content-Type":"application/json"})
+        r=urllib.request.Request(_AM[0],data=json.dumps(body).encode(),
+          headers=api_headers())
         d=json.loads(urllib.request.urlopen(r,timeout=timeout).read())
         out=str(d["choices"][0]["message"].get("content") or "").strip()
         if out: return out
@@ -5811,6 +5905,7 @@ def run_build_apk_tool(a):
         return "build_apk ERROR: " + str(e) + "\n" + traceback.format_exc()[-800:]
 
 def ask(messages=None, tools=None, _timeout=600):
+    _AM=api_y()   # (url, cheie, model) - providerul activ
     _msgs = M if messages is None else messages
     _tools = T if tools is None else tools
     # ★ FIX: repara contextul invalid (assistant cu tool_calls fara raspuns tool).
@@ -5822,10 +5917,10 @@ def ask(messages=None, tools=None, _timeout=600):
             print(OF + "   [ctx] " + str(_n) + " orphan tool_call(s) repaired automatically" + N)
     except Exception:
         pass
-    _body={"model":os.environ.get("DS_MODEL","deepseek-flash"),"messages":_msgs,"tools":_tools,
+    _body={"model":_AM[2],"messages":_msgs,"tools":_tools,
            "max_tokens":int(os.environ.get("DS_MAXTOK","131072")),
            "thinking":{"type":os.environ.get("DS_THINKING","disabled")}}
-    r=urllib.request.Request("https://api.deepseek.com/chat/completions",data=json.dumps(_body).encode(),headers={"Authorization":"Bearer "+K,"Content-Type":"application/json"})
+    r=urllib.request.Request(_AM[0],data=json.dumps(_body).encode(),headers=api_headers())
     try:
         d=json.loads(urllib.request.urlopen(r,timeout=_timeout).read())
         ch=d["choices"][0]; fr=ch.get("finish_reason") or ""
@@ -5850,7 +5945,7 @@ def ask(messages=None, tools=None, _timeout=600):
             print(OF+"   [overflow] context too large - freed "+str(_ch)+" messages, retrying ("+str(OVF["attempts"])+"/3)"+N)
             try:
                 _body["messages"]=_msgs
-                r2=urllib.request.Request("https://api.deepseek.com/chat/completions",data=json.dumps(_body).encode(),headers={"Authorization":"Bearer "+K,"Content-Type":"application/json"})
+                r2=urllib.request.Request(_AM[0],data=json.dumps(_body).encode(),headers=api_headers())
                 d=json.loads(urllib.request.urlopen(r2,timeout=_timeout).read())
                 ch=d["choices"][0]; OVF["attempts"]=0
                 return ch["message"], d.get("usage")
@@ -6402,6 +6497,7 @@ if __name__ == "__main__":
             print(G+"     /safe               guardrails ON (default): refuse hardline commands and system/credential writes"+N)
             print(G+"     /unsafe             guardrails OFF: run anything. NOT saved on disk: a restart returns to SAFE"+N)
             print(G+"     /verbose            toggle full code/output of each step"+N)
+            print(G+"     /model [nume]      choose the model/provider (DeepSeek or Meta); no arg = list"+N)
             print(G+"     /nospin             NO live line at all: clean scrollback (best on a phone)"+N)
             print(G+"     /reset              erase the conversation history"+N)
             print(G+"     /tunnel [on|off]    start/stop the POCO->VPS reverse tunnel (default OFF:"
@@ -6462,6 +6558,52 @@ if __name__ == "__main__":
             continue
         if q=="/verbose":
             VERBOSE[0]=not VERBOSE[0]; print(G+"   [ui] "+("VERBOSE: printing the code and the output of every step" if VERBOSE[0] else "COMPACT: live line with what it does now + timer over the WHOLE task (thinking vs. tool) and one line \u25cf <nr> \u00b7 <what the step does> \u00b7 time \u00b7 chars for every finished step")+N); continue
+        if q=="/model" or q.startswith("/model "):
+            _parts=q[6:].split()          # NU lower pe toata linia: cheia e case-sensitive
+            arg=_parts[0].lower() if _parts else ""
+            _raw_key=_parts[1] if len(_parts)>1 else ""
+            _names=[]
+            for pk,pv in PROVIDERS.items():
+                for m in pv["models"]: _names.append((pk,m["id"],m["desc"]))
+            if not arg:
+                print(G+"   MODELS"+N)
+                for pk,pv in PROVIDERS.items():
+                    _has=bool(_pkey(pk))
+                    print(G+"   "+pv["label"]+N+(SD+"  ("+("key OK" if _has else "NO KEY: "+pv["keyfile"])+")"+N))
+                    for m in pv["models"]:
+                        _cur=(SEL["provider"]==pk and (SEL.get("model") or pv["models"][0]["id"])==m["id"])
+                        print((" "+G+">"+N+" " if _cur else "   ")+m["id"]+SD+"   "+m["desc"]+N)
+                print(SD+"   usage: /model <name>   e.g. /model muse-ember-1.0 or /model deepseek-flash"+N)
+                continue
+            # selectie
+            hit=None
+            for pk,mid,desc in _names:
+                if arg==mid or arg==pk: hit=(pk,mid)
+            if arg in PROVIDERS and not hit:
+                hit=(arg, PROVIDERS[arg]["models"][0]["id"])
+            if not hit:
+                print(R+"   unknown model: "+arg+N)
+                print(SD+"   try: "+", ".join(x[1] for x in _names)+N); continue
+            pk,mid=hit
+            # /model <nume> <cheie>  -> salveaza cheia, apoi comuta
+            if _raw_key:
+                _fp=_save_key(pk,_raw_key)
+                if not _fp:
+                    print(R+"   could not write the key to "+PROVIDERS[pk]["keyfile"]+N); continue
+                print(G+"   [key] saved for "+PROVIDERS[pk]["label"]+" -> "+_fp+N)
+                FALLBACK_NOTE["done"]=False
+            if not _pkey(pk):
+                print(R+"   "+PROVIDERS[pk]["label"]+": no key in "+PROVIDERS[pk]["keyfile"]+N)
+                print(SD+"   add it in one step: /model "+mid+" <your-api-key>"+N)
+                continue
+            SEL["provider"]=pk; SEL["model"]=mid; _save_sel()
+            print(G+"   [model] "+mid+"  ("+PROVIDERS[pk]["label"]+")  saved"+N)
+            print(SD+"   takes effect on the NEXT message; the context is kept"+N)
+            if pk=="meta":
+                print(OF+"   note: Ember/Spark/Wonder think a lot by default - a tiny max_tokens can"+N)
+                print(OF+"         come back EMPTY (all budget spent on reasoning)."+N)
+            continue
+
         if q=="/where":
             print(G+"   LOCATIONS"+N)
             print(G+"     home       "+N+HOME_DIR+N)
