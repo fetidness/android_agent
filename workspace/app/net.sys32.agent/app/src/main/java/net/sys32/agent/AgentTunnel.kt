@@ -11,22 +11,13 @@ import java.io.File
  * nu se poate conecta la el. El trebuie sa INITIEZE conexiunea catre VPS:5556,
  * iar VPS-ul o expune pe 5557 pentru adb din Debian (pe Samsung).
  *
- * ★ AUTO-START (2026-11-10): NU mai e manual-only. Daca host-ul e salvat in
- * SharedPreferences (dupa un singur /tunnel on), tunelul se porneste singur
- * la pornirea aplicatiei (MainActivity) si la boot (BootReceiver), si este
- * re-verificat periodic de watchdog-ul din AgentService (60s). Motiv:
- * procesul tunnel_client.py moare cand HyperOS/inchiderea aplicatiei il omoara,
- * iar bucla de reconectare DIN script exista doar cat traieste procesul. Fara re-pornire externa, o singura
- * moarte a procesului = tunel mort permanent (masurat: ~12h apoi "client plecat").
+ * ★ DE CE NU E AUTOMAT: daca POCO si Samsung ar porni amandoua tunelul catre
+ * acelasi VPS, amandoua ar cere portul 5557 si s-ar deconecta reciproc. De aceea
+ * se porneste EXPLICIT, doar pe telefonul care trebuie sa fie accesibil
+ * (comanda /tunnel on).
  *
- * ★ DE CE NU SE BATE CU SAMSUNG: host-ul salvat e per-telefon, in
- * SharedPreferences-ul propriului pachet. Pe Samsung host-ul e gol (niciodata
- * /tunnel on acolo), deci AgentTunnel.start() iese imediat fara sa faca nimic.
- * Doar telefonul unde s-a dat explicit /tunnel on va avea host salvat si va
- * porni tunelul.
- *
- * Scriptul (assets/python/tunnel_client.py) are bucla de reconectare interna
- * pentru reteaua care cade; watchdog-ul din aplicatie acopera moartea procesului.
+ * Scriptul (assets/python/tunnel_client.py) are bucla de reconectare interna,
+ * deci aici verificam doar ca procesul traieste.
  */
 object AgentTunnel {
     private const val PREFS = "agent"
@@ -64,9 +55,7 @@ object AgentTunnel {
                 if (pid == AProcess.myPid().toLong()) continue
                 val cl = try { File(d, "cmdline").readBytes() } catch (_: Exception) { continue }
                 val s = String(cl, Charsets.ISO_8859_1)
-                // ATENTIE: NU verificam un nume de proces presupus (ex. "/net.sys32.agent-"):
-                // formatul difera per versiune de Android. libpyexec + script + pachet e suficient.
-                if (s.contains("libpyexec.so") && s.contains(SCRIPT) && s.contains("net.sys32.agent")) {
+                if (s.contains("libpyexec.so") && s.contains(SCRIPT) && s.contains("/net.sys32.agent-")) {
                     out.add(pid)
                 }
             }
