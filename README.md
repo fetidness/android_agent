@@ -108,11 +108,8 @@ Both run locally. No network dependency, no audio sent anywhere.
   shadowing the app zip, CA bundle, git identity, sysconfig paths — repaired
   automatically.
 - **Persistent memory**: lessons written to `memory.md`, loaded at start.
-- **Skills**: 15 saved procedures that load only when relevant, so a past session's
-  hard-won knowledge does not have to be rediscovered. Example: after an assistant
-  reported "the tunnel dropped twice" when the real cause was a malformed `adb` command,
-  the fix went in twice — as a hard rule in the system prompt and as the skill
-  `adb-multi-device-targeting`.
+- **Skills**: 12 saved procedures that load only when relevant, so a past session's
+  hard-won knowledge does not have to be rediscovered.
 
 ### It writes its own skills and memories
 
