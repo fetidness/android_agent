@@ -114,3 +114,12 @@ workspace/app/net.sys32.agent/app/src/main/assets/whisper/models/
 
 # APK original pentru bootstrap (2.7 GB, se descarca separat)
 dist/
+
+# ---- MEMORIE + SKILL-URI: NICIODATA in git (decizie operator 2026-11-10) ----
+# Continut local, specific device-ului si sesiunii; in git induce in eroare si
+# consuma context la fiecare rulare. Fisierele RAMAN pe disc (build-ul/APK-ul le
+# citeste din assets), dar git nu le mai urmareste si nu le mai publica.
+memory.md
+**/assets/memory.md
+**/assets/python/memory.md
+**/assets/skills/
