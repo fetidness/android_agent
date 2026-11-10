@@ -30,6 +30,12 @@ android {
     androidResources {
         // modelele whisper (.bin) NU se comprima: altfel prima extragere e lenta
         noCompress += listOf("bin", "gguf")
+        // MEMORIA si SKILL-URILE NU SE IMPACHETEAZA IN APK (decizie operator 2026-11-10).
+        // Sunt continut local, specific device-ului: nu se urca pe git si nu se livreaza.
+        // ignoreAssetsPattern e lista separata prin ':' ; '!' = exclude.
+        // ATENTIE: pattern-ul se aplica pe NUMELE fisierului/directorului, deci
+        // !memory.md prinde si assets/memory.md si assets/python/memory.md.
+        ignoreAssetsPattern = "!memory.md:!skills"
     }
     packaging {
         jniLibs { useLegacyPackaging = true }

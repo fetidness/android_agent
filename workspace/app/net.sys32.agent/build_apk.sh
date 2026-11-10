@@ -62,7 +62,19 @@ cp base.apk stage/app.apk
 cp dex/classes.dex stage/
 cd stage
 $JH/bin/jar uf app.apk classes.dex >/dev/null 2>&1
-if [ -d "$PROJ/assets" ]; then $JH/bin/jar uf app.apk -C "$PROJ" assets >/dev/null 2>&1; fi
+if [ -d "$PROJ/assets" ]; then
+  # MEMORIA si SKILL-URILE NU SE IMPACHETEAZA in APK (decizie operator 2026-11-10).
+  # Sunt continut local, specific device-ului. Le scoatem dintr-o copie a assets/,
+  # ca fisierele sa rmana intacte pe disc pentru build-uri viitoare.
+  # copiem assets/ intr-un director temporar numit EXACT assets, ca structura
+  # din APK sa rmana assets/... si sa nu apara assets_pack/...
+  rm -rf _pack && mkdir _pack && cp -a "$PROJ/assets" _pack/assets
+  rm -f _pack/assets/memory.md _pack/assets/python/memory.md
+  rm -rf _pack/assets/skills
+  echo "      assets: memory.md + skills/ EXCLUSE din APK"
+  $JH/bin/jar uf app.apk -C _pack assets >/dev/null 2>&1
+  rm -rf _pack
+fi
 # libs native (jniLibs): trebuie sa fie in APK ca lib/arm64-v8a/*.so
 if [ -d "$PROJ/lib" ]; then
   echo "      ambalez libs native..."
