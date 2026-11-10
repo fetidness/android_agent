@@ -6620,11 +6620,22 @@ if __name__ == "__main__":
             else:
                 _r = bridge_call("tunnel", "status")
                 _run = _r.get("running")
+                _en  = _r.get("enabled")
                 _col = G if _run else OF
                 print(_col + "   [tunel] " + ("ACTIV" if _run else "oprit") + " | host=" +
                       str(_r.get("host") or "(nesetat)") + " port=" + str(_r.get("port")) + N)
+                if _en is not None:
+                    print("          enabled=" + str(_en) + " (watchdog " +
+                          ("are voie sa reporneasca" if _en else "NU reporneste") + ")")
+                if _r.get("restarts") is not None:
+                    print("          reporniri de watchdog: " + str(_r.get("restarts")))
+                if _r.get("diagnose"):
+                    print("          diagnostic: " + str(_r.get("diagnose")))
                 if not _run:
                     print(G + "   [tunel] porneste cu: /tunnel on <vps-ul-tau> 5556" + N)
+                elif not _en:
+                    print(OF + "   [tunel] ATENTIE: ruleaza dar watchdog-ul e oprit"
+                               " - daca procesul moare nu revine. Da /tunnel on." + N)
             continue
         if q=="/learn":
             do_learn("/learn"); continue

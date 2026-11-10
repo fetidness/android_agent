@@ -23,10 +23,19 @@ object AgentTunnel {
     private const val PREFS = "agent"
     private const val KEY_HOST = "tunnel_host"
     private const val KEY_PORT = "tunnel_port"
+    private const val KEY_ENABLED = "tunnel_enabled"
+    private const val KEY_EXPECT = "tunnel_expect_model"
     private const val SCRIPT = "tunnel_client.py"
 
     @Volatile private var proc: Process? = null
     @Volatile private var launching = false
+
+    /** Cand a pornit ultima data procesul (ms, SystemClock.elapsedRealtime). */
+    @Volatile var lastStartAt: Long = 0L
+        private set
+    /** De cate ori watchdog-ul a repornit tunelul (diagnostic). */
+    @Volatile var restarts: Int = 0
+        private set
 
     fun host(ctx: Context): String =
         (ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_HOST, "") ?: "").trim()
@@ -79,6 +88,7 @@ object AgentTunnel {
         if (hostArg != null) prefs.edit().putString(KEY_HOST, hostArg.trim()).apply()
         if (portArg != null) prefs.edit().putString(KEY_PORT, portArg.trim()).apply()
 
+        setEnabled(ctx, true)                    // operatorul a cerut tunelul -> watchdog-ul are voie sa-l reporneasca
         val h = host(ctx)
         if (h.isBlank()) return false            // fara host nu pornim nimic
         if (isRunning()) return true
@@ -91,7 +101,9 @@ object AgentTunnel {
             if (!py.exists() || !script.exists()) return false
 
             killOrphans()
-            val pb = ProcessBuilder(py.absolutePath, SCRIPT, h, port(ctx))
+            // al 3-lea arg: modelul care TREBUIE sa fie adbd-ul local. Protectie dovedita
+            // necesara: pe Samsung tunelul a expus SAMSUNG-ul pe 5557 in loc de POCO.
+            val pb = ProcessBuilder(py.absolutePath, SCRIPT, h, port(ctx), expectModel(ctx))
             pb.directory(scripts)
             val pyHome = File(ctx.filesDir, "pyhome")
             pb.environment()["LD_LIBRARY_PATH"] = ctx.applicationInfo.nativeLibraryDir
@@ -103,6 +115,7 @@ object AgentTunnel {
             pb.redirectErrorStream(true)
             val p = pb.start()
             proc = p
+            lastStartAt = android.os.SystemClock.elapsedRealtime()
             // drenam stdout ca sa nu se blocheze pipe-ul
             Thread {
                 try {
@@ -119,12 +132,68 @@ object AgentTunnel {
         }
     }
 
+    /**
+     * Watchdog: daca tunelul a fost activat de operator (enabled=true) dar procesul a murit,
+     * il reporneste. NU porneste nimic daca operatorul nu a cerut tunelul (enabled=false) -
+     * altfel am expune telefonul fara voia lui, exact capcana de pe Samsung.
+     *
+     * intoarce: "alive" | "restarted" | "disabled" | "failed"
+     */
+    @Synchronized
+    fun ensureRunning(ctx: Context): String {
+        if (!isEnabled(ctx)) return "disabled"
+        if (isRunning()) return "alive"
+        val ok = start(ctx, null, null)
+        if (ok) { restarts++; return "restarted" }
+        return "failed"
+    }
+
+    /**
+     * Modelul pe care scriptul trebuie sa-l gaseasca pe adbd-ul local.
+     * Implicit = modelul ACESTUI telefon (Build.MODEL): tunelul expune propria masina,
+     * deci orice altceva inseamna ca am pornit tunelul pe telefonul gresit.
+     * Se poate suprascrie din prefs (tunnel_expect_model) daca e nevoie.
+     */
+    fun expectModel(ctx: Context): String {
+        val ov = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_EXPECT, "")?.trim() ?: ""
+        if (ov.isNotBlank()) return ov
+        return try { android.os.Build.MODEL ?: "" } catch (_: Exception) { "" }
+    }
+
+    /** Operatorul vrea tunelul activ? (setat de /tunnel on, sters de /tunnel off) */
+    fun isEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+
+    private fun setEnabled(ctx: Context, on: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_ENABLED, on).apply()
+    }
+
+    /** Motivele pentru care procesul nu poate porni (diagnostic pentru /tunnel status). */
+    fun diagnose(ctx: Context): String {
+        val py = File(ctx.applicationInfo.nativeLibraryDir, "libpyexec.so")
+        val script = File(File(ctx.filesDir, "python"), SCRIPT)
+        if (!py.exists()) return "libpyexec.so lipseste"
+        if (!script.exists()) return "tunnel_client.py lipseste"
+        if (host(ctx).isBlank()) return "host nesetat"
+        if (!isEnabled(ctx)) return "oprit de operator (/tunnel on)"
+        if (!isRunning()) return "proces mort - watchdog-ul il reporneste"
+        return "ok"
+    }
+
     /** Opreste tunelul: proces propriu + orice orfan al acestui pachet. */
     @Synchronized
     fun stop() {
         try { proc?.destroy() } catch (_: Exception) {}
         proc = null
         killOrphans()
+    }
+
+    /** Opreste tunelul SI dezactiveaza watchdog-ul (operatorul nu-l mai vrea). */
+    fun stopAndDisable(ctx: Context) {
+        setEnabled(ctx, false)
+        stop()
     }
 }
 

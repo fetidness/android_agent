@@ -35,6 +35,10 @@ class AgentService : Service() {
             try { instance?.acquireWakeLock() } catch (_: Exception) {}
         }
 
+        /** Cat de des verificam tunelul. 60s: suficient de rapid ca sa nu fie observabil
+         *  ca "offline", destul de rar ca sa nu coste baterie. */
+        const val TUNNEL_WATCHDOG_MS = 60_000L
+
         const val CHANNEL_ID = "agent_bg"
         const val NOTIF_ID = 4711
         const val ACTION_START = "net.sys32.agent.START"
@@ -72,6 +76,71 @@ class AgentService : Service() {
         }
     }
 
+    private fun startTunnelWatchdog() {
+        if (wdRunning) return
+        wdRunning = true
+        wdThread = Thread {
+            while (wdRunning) {
+                try {
+                    Thread.sleep(TUNNEL_WATCHDOG_MS)
+                    // daca operatorul a activat tunelul si procesul a murit -> il repornim
+                    val r = AgentTunnel.ensureRunning(applicationContext)
+                    if (r == "restarted") {
+                        android.util.Log.i("AgentTunnel", "watchdog: tunel repornit (total ${AgentTunnel.restarts})")
+                        notifyState()
+                    } else if (r == "failed") {
+                        android.util.Log.w("AgentTunnel", "watchdog: repornirea a esuat - ${AgentTunnel.diagnose(applicationContext)}")
+                    }
+                } catch (_: InterruptedException) {
+                    break
+                } catch (_: Exception) {}
+            }
+        }.apply { name = "tunnel-watchdog"; isDaemon = true; priority = Thread.MIN_PRIORITY }
+        wdThread?.start()
+    }
+
+    private fun stopTunnelWatchdog() {
+        wdRunning = false
+        try { wdThread?.interrupt() } catch (_: Exception) {}
+        wdThread = null
+    }
+
+    /** Actualizeaza textul notificarii: se vede din bara de sus daca tunelul e viu. */
+    private fun notifyState() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, buildNotification())
+        } catch (_: Exception) {}
+    }
+
+    private fun buildNotification(): Notification {
+        val pi = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            ),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val en = try { AgentTunnel.isEnabled(this) } catch (_: Exception) { false }
+        val alive = try { AgentTunnel.isRunning() } catch (_: Exception) { false }
+        val tun = when {
+            !en -> "tunel: oprit"
+            alive -> "tunel: ACTIV (reporniri: ${AgentTunnel.restarts})"
+            else -> "tunel: oprit - watchdog il reporneste"
+        }
+        return Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("Agent ruleaza")
+            .setContentText("Working in the background - $tun")
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setOngoing(true)
+            .setContentIntent(pi)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .build()
+    }
+
     private var wakeLock: PowerManager.WakeLock? = null
     private var wakeLockFull: PowerManager.WakeLock? = null
 
@@ -105,29 +174,16 @@ class AgentService : Service() {
         startForegroundCompat()
         acquireWakeLock()
         running = true
+        startTunnelWatchdog()          // ridica tunelul daca a murit, la fiecare 60s
+        // o verificare imediata: daca operatorul are tunelul activ, nu asteptam primul tick
+        try { if (AgentTunnel.ensureRunning(applicationContext) == "restarted") notifyState() } catch (_: Exception) {}
         // agentul Python e deja pornit de MainActivity/PythonRunner; serviciul doar
         // garanteaza ca procesul ramane in viata si prioritar in background.
         return START_STICKY
     }
 
     private fun startForegroundCompat() {
-        val pi = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP
-            ),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notif: Notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Agent ruleaza")
-            .setContentText("Working in the background - tap to open")
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setOngoing(true)
-            .setContentIntent(pi)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .build()
+        val notif: Notification = buildNotification()
 
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -194,6 +250,7 @@ class AgentService : Service() {
     }
 
     override fun onDestroy() {
+        stopTunnelWatchdog()
         if (instance === this) instance = null
         releaseWakeLock()
         running = false

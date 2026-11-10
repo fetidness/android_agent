@@ -201,21 +201,29 @@ class AndroidBridge(
         val hostArg = p.optString("host", "").trim()
         val portArg = p.optString("port", "").trim()
         return when (action.lowercase()) {
-            "on", "start" -> JSONObject()
+            "on", "start" -> {
+                AgentService.ensureRunning(ctx)   // FGS = watchdog-ul are un proces gazda care nu moare
+                JSONObject()
                 .put("ok", AgentTunnel.start(ctx, hostArg.ifBlank { null }, portArg.ifBlank { null }))
                 .put("action", "on")
                 .put("host", AgentTunnel.host(ctx))
                 .put("port", AgentTunnel.port(ctx))
                 .put("running", AgentTunnel.isRunning())
+            }
             "off", "stop" -> {
-                AgentTunnel.stop()
+                // stopAndDisable: opreste ȘI scoate flag-ul, altfel watchdog-ul l-ar reporni imediat
+                AgentTunnel.stopAndDisable(ctx)
                 JSONObject().put("ok", true).put("action", "off").put("running", false)
+                    .put("enabled", false)
             }
             "status" -> JSONObject().put("ok", true)
                 .put("running", AgentTunnel.isRunning())
+                .put("enabled", AgentTunnel.isEnabled(ctx))
                 .put("host", AgentTunnel.host(ctx))
                 .put("port", AgentTunnel.port(ctx))
                 .put("pid", AgentTunnel.pid())
+                .put("restarts", AgentTunnel.restarts)
+                .put("diagnose", AgentTunnel.diagnose(ctx))
             else -> JSONObject().put("ok", false).put("error", "tunnel: action must be on|off|status")
         }
     }

@@ -13,10 +13,14 @@ class BootReceiver : BroadcastReceiver() {
         val a = intent.action ?: return
         if (a == Intent.ACTION_BOOT_COMPLETED || a == "android.intent.action.QUICKBOOT_POWERON") {
             GuardService.start(context)
+            // tunelul revine DOAR daca operatorul l-a activat (/tunnel on) - flag-ul
+            // tunnel_enabled supravietuieste reboot-ului, deci nu e nevoie de nimic manual
+            try { AgentTunnel.ensureRunning(context) } catch (_: Exception) {}
         }
         if (a == GuardService.ALARM_ACTION) {
             GuardService.start(context)
             GuardService.schedule(context)
+            try { AgentTunnel.ensureRunning(context) } catch (_: Exception) {}
         }
     }
 }
