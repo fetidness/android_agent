@@ -1549,6 +1549,10 @@ class MainActivity : AppCompatActivity() {
         if (setupDone()) {
             Thread {
                 try { extractAssets() } catch (_: Exception) {}
+                // ★ AUTO-START tunel: extractAssets() a copiat tunnel_client.py in
+                // files/python/; daca host-ul e salvat, pornim tunelul acum.
+                // Daca host-ul e gol (Samsung, nimeni n-a dat /tunnel on), start() iese imediat.
+                try { AgentTunnel.start(this, null, null) } catch (_: Exception) {}
                 runOnUiThread {
                     try {
                         bridge = AndroidBridge(this, File(filesDir, "bridge.sock"))
@@ -1556,6 +1560,8 @@ class MainActivity : AppCompatActivity() {
                     } catch (_: Exception) {}
                     startPythonIfKey()
                     startAgentService()
+                    // ★ din nou pe UI thread: AgentService.ensureRunning() depinde de bridge.
+                    try { AgentTunnel.start(this, null, null) } catch (_: Exception) {}
                 }
             }.start()
             return

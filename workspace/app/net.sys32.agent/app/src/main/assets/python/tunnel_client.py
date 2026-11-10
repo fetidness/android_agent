@@ -41,6 +41,9 @@ def serve_data(data_sock):
         except Exception: pass
 
 def control_loop():
+    # ★ FIX (2026-11-10): bucla de reconectare tine processul viu cand reteaua cade sau
+    # serverul inchide conexiunea. Verificarea mortii procesului face watchdog-ul din
+    # AgentTunnel.kt (Kotlin), care re-porneste procesul daca Python moare.
     while True:
         try:
             ctrl = socket.create_connection((VPS_HOST, VPS_PORT), timeout=20)

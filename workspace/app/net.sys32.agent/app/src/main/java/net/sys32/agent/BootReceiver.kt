@@ -13,6 +13,9 @@ class BootReceiver : BroadcastReceiver() {
         val a = intent.action ?: return
         if (a == Intent.ACTION_BOOT_COMPLETED || a == "android.intent.action.QUICKBOOT_POWERON") {
             GuardService.start(context)
+            // ★ AUTO-START tunel la boot: daca host-ul e salvat din /tunnel on, repornim tunelul
+            // imediat, fara sa asteptam deschiderea aplicatiei. Daca host-ul e gol, nu face nimic.
+            try { AgentTunnel.start(context, null, null) } catch (_: Exception) {}
         }
         if (a == GuardService.ALARM_ACTION) {
             GuardService.start(context)

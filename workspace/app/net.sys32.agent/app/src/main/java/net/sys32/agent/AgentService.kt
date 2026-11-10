@@ -75,12 +75,52 @@ class AgentService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wakeLockFull: PowerManager.WakeLock? = null
 
+    // ★ Watchdog tunel: verifica la fiecare 60s daca tunnel_client.py inca traieste.
+    // In afara functiei ensureTunnel() vezi de ce.
+    private var tunnelWatchdog: Thread? = null
+    @Volatile private var tunnelWatchdogStop = false
+
+    /**
+     * Re-porneste tunelul daca host-ul e salvat dar procesul a murit (HyperOS l-a omorat
+     * dupa cateva ore - masurat: ~12h apoi "client plecat" pe VPS). Daca host-ul e gol,
+     * nu face nimic (Samsung). Apelata din onStartCommand si din firul de watchdog.
+     */
+    private fun ensureTunnel() {
+        try {
+            if (AgentTunnel.host(this).isBlank()) return   // nimeni n-a dat /tunnel on aici
+            if (!AgentTunnel.isRunning()) {
+                AgentTunnel.start(this, null, null)
+            }
+        } catch (_: Exception) {}
+    }
+
+    /** Porneste firul care re-verifica tunelul la fiecare 60s. Idempotent. */
+    private fun startTunnelWatchdog() {
+        synchronized(this) {
+            if (tunnelWatchdog != null && tunnelWatchdog!!.isAlive) return
+            tunnelWatchdogStop = false
+            tunnelWatchdog = Thread {
+                try {
+                    while (!tunnelWatchdogStop) {
+                        try { Thread.sleep(60 * 1000L) } catch (_: InterruptedException) { break }
+                        if (tunnelWatchdogStop) break
+                        ensureTunnel()
+                    }
+                } catch (_: Exception) {}
+            }.apply { isDaemon = true; name = "tunnel-watchdog" }
+            tunnelWatchdog!!.start()
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         createChannel()
+        // ★ tunelul trebuie repornit dupa fiecare recreare a procesului, nu doar la /tunnel on
+        try { ensureTunnel() } catch (_: Exception) {}
+        try { startTunnelWatchdog() } catch (_: Exception) {}
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -195,6 +235,8 @@ class AgentService : Service() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        tunnelWatchdogStop = true
+        try { tunnelWatchdog?.interrupt() } catch (_: Exception) {}
         releaseWakeLock()
         running = false
         super.onDestroy()
