@@ -1,3 +1,18 @@
+## 2026-11-11 - build: 4f99b2f nu compila (campuri watchdog lipsa in AgentService)
+
+`gradle --offline assembleDebug` pe HEAD `87d6e76` cadea la `compileDebugKotlin` cu noua
+`Unresolved reference 'wdThread'` / `'wdRunning'` (AgentService.kt:80-105): commit-ul
+`fix(tunnel): watchdog + persistenta FGS + protectie de identitate` a adaugat
+`startTunnelWatchdog()`/`stopTunnelWatchdog()` care folosesc cele doua campuri, dar
+declaratiile lor au fost pierdute la revert-ul `39b9e5e` (`tunnel: auto-start ... + watchdog
+60s in AgentService`) - codul a revenit, campurile nu.
+
+Fix: `@Volatile private var wdRunning = false` + `@Volatile private var wdThread: Thread? = null`
+in capul clasei `AgentService`. Dupa fix build curat OK (1m12s) si instalare curata verificata
+pe SM-A366B: `firstInstallTime == lastUpdateTime`, md5 APK host == md5 de pe device,
+`[self-heal] OK (9 checks)`, adb uid 2000 AUTORIZAT, Debian 13.7 + Python 3.13.5 + GCC 14.2
+ruleaza din `/data/local/tmp/debian`.
+
 ## 2026-11-08 - bridge_call: doua bridge-uri, doua protocoale; tunelul POCO->VPS functioneaza
 
 `/tunnel on` scris in aplicatie nu pornea niciodata tunelul. Cauza nu era tunelul, ci

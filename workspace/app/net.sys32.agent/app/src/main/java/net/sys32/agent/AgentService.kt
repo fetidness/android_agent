@@ -29,6 +29,10 @@ import java.io.File
  */
 class AgentService : Service() {
 
+    @Volatile private var wdRunning = false
+    @Volatile private var wdThread: Thread? = null
+
+    
     companion object {
         /** Reinnoieste wake lock-ul - apelat la inceputul unui task. */
         fun renewWakeLock(ctx: Context) {
