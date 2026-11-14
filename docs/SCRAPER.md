@@ -140,3 +140,110 @@ run_scraper_tool({"action": "article", "url": "https://...", "max_chars": 12000}
 Nu argumente pozitionale — da `TypeError: takes 1 positional argument but 4 were given`.
 Diferenta de 2 actiuni fata de Linux (`health`, `jsdata`) este deliberata; absenta lor pe
 Android nu este un defect.
+
+---
+
+# xextract.py + scrape2.py (14 nov 2026)
+
+Doua module noi, scrise dupa o testare pe 73 de pagini reale si 10 interogari.
+Rezolva clasa de esecuri pe care `scraper.py` nu o acopera.
+
+## xextract.py — extractie cu auto-reparare
+
+**BUG-ul central:** `trafilatura` singura intoarce **HTML brut pe ~25% din pagini**.
+Cauza nu e trafilatura: `lxml.html.fromstring()` vede **0 `<div>`** pe unele site-uri
+(realpython.com, codesamplez.com, dev.to) desi sursa are 316. Arborele iese cu `<body>` gol,
+trafilatura cade pe fallback-ul "body-text" si intoarce TOT documentul:
+**230.464 caractere** de scripturi in loc de un articol.
+
+Fix: re-parse cu parserul tolerant si reserializare inainte de extractie.
+Masurat pe cele trei variante (realpython.com):
+
+| metoda | divuri | diacritice sparte |
+|---|---|---|
+| `lxml.html.fromstring` | 0 | 0 |
+| bytes + `HTMLParser(recover=True)` | 316 | **15** (`â€™`) |
+| bytes + `HTMLParser(recover=True, encoding="utf-8")` | **316** | **0** |
+
+Deci: bytes + `encoding` explicit. Niciodata string (lxml ignora stringurile lungi -> 0 divuri).
+
+```python
+import xextract
+r = xextract.extract(html)   # {text, chars, how, repaired}
+```
+
+Rezultat pe corpus: 5/15 pagini cu HTML brut -> **0/73**, 0 diacritice sparte.
+Cost: 50ms pagina curata, 166-221ms cand e nevoie de reparare.
+
+Optimizare inclusa: junk-ul (`script/style/nav/footer/header/aside`) e scos INAINTE de
+trafilatura — `prune_unwanted_nodes` consuma 2.05s din 7.34s pe 24 pagini, -20% dupa.
+
+## scrape2.py — pipeline
+
+```python
+import scrape2
+scrape2.search("subiect", n=5)              # Bing cald -> rezultate
+scrape2.pages(urls, workers=16)             # fetch+extract paralel
+scrape2.one(url)                            # o pagina
+scrape2.search_pages("subiect", n=5)        # cauta + extrage continutul
+scrape2.rescue_walls(results)               # a 2-a trecere pe pereti anti-bot
+scrape2.merge(results, fixed)               # pune rezultatele la loc
+scrape2.health()                            # stare dependinte + Bing
+```
+
+Numere masurate: retea 13.4 pagini/s la 16 threaduri; pipeline complet 4.7-5.4 pagini/s;
+cautare 14.6 query/s.
+
+## Fix-uri in websearch.py
+
+**Bing intorcea rezultate pentru cu totul ALTA interogare.** Primul raspuns e un stub de
+~80KB cu 5 reclame si zero rezultate reale; "rust vs go performance" a dat comics porno.
+Fix: warm-up pe `bing.com/` pentru cookie-urile MUID/_EDGE_* inainte de prima cautare,
+plus retry daca SERP-ul are sub 150KB si nu contine `b_algo`. Dupa: 315-415KB, 5-8 rezultate corecte.
+
+**Selectorul Bing s-a schimbat:** `<a class="tilk">` e acum PARINTELE lui `<h2>`, nu copil,
+deci `h2.find("a")` dadea None si toate rezultatele erau aruncate silentios.
+Nu folosi `h.find_next("a")` ca fallback: pe zero-rezultate agata linkuri de footer.
+
+## Fix-uri in jsfetch.py
+
+**Presupunea Chrome.** Facea `am force-stop com.android.chrome`, dar pe acest device exista
+doar `com.brave.browser` -> force-stop era no-op, verificarea de URL nu se potrivea niciodata
+si bucla ardea **322 secunde** pana la timeout, apoi raporta URL-ul paginii anterioare
+(react.dev) — adica date false.
+
+Fix: `_browser_pkg()` detecteaza browserul real cu `pm list packages`; iesire dupa 3
+nepotriviri de URL. Acum react.dev = 8.5s.
+
+**Descoperire:** browserul real trece de peretii care opresc `requests`:
+
+| site | requests | jsfetch |
+|---|---|---|
+| pcmag.com | 403 Cloudflare | 24.861 ch |
+| forbes.com | 403 DataDome | 16.844 ch |
+| edmunds.com | 403 Akamai | 6.931 ch |
+
+De aceea `scrape2` face **doua treceri**: bulk fara browser (rapid), apoi `rescue_walls()`
+doar pe esecurile `botwall:*`. Daca pui browserul in bulk, cele 16 threaduri se serializeaza
+pe o singura instanta si throughput-ul cade de la 5.4 la 1.6 pagini/s.
+
+## Taxonomie de erori
+
+`fetch()` intoarce: `botwall:Cloudflare`, `botwall:DataDome`, `botwall:Akamai`, `botwall:403`,
+`binary:%PDF`, `ctype:...`, `HTTP410`, `HTTPxxx`. Recuperabile cu jsfetch: orice `botwall:*`.
+
+## Capcane de platforma (Android)
+
+- **`multiprocessing` e rupt**: `_multiprocessing.SemLock` nu are `_rebuild` ->
+  `BrokenProcessPool`; `fork` da deadlock. Paralelismul CPU se face cu subprocess + JSON pe stdin.
+- `os.getloadavg` nu exista; `/proc/stat` si `/proc/loadavg` dau PermissionError din procesul aplicatiei.
+- **`requests` decodifica deja Content-Encoding** (urllib3). Nu mai decomprima tu gzip/br:
+  `BadGzipFile` / `brotli: decoder failed`.
+- **Content-Type lipsa** (BBC: `text/html` fara charset) -> requests pune ISO-8859-1 -> mojibake.
+  Verifica `charset=` in content-type, altfel forteaza utf-8.
+- **Fara gate pe Content-Type** "extragi text" dintr-un PDF: 299.000 caractere de
+  `%PDF-1.4 stream xýÿ`. Verifica magic bytes (`%PDF-`, `PK`, PNG/JPEG).
+- **`favor_precision` e o risipa**: 78ms vs 45ms (recall) vs **37ms** (recall+fast),
+  cu calitate identica (+1% chars, +0.3 cuvinte boilerplate).
+- Motoare moarte pe acest device (blocate pe IP): DDG, Brave, Ecosia, Mojeek, Startpage,
+  toate instantele SearXNG, Reddit, X. Viabil: **Bing (cu warm-up)**, Wikipedia, marginalia.

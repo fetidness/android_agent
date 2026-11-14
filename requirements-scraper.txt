@@ -11,3 +11,7 @@ htmldate
 quickjs
 brotli
 charset-normalizer
+
+# xextract.py (extractie cu auto-reparare) + scrape2.py (pipeline)
+selectolax>=1.0.2
+beautifulsoup4

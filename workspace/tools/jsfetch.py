@@ -22,12 +22,12 @@ UTILIZARE:
   python jsfetch.py <url> [scrolls]      -> textele din pagina randata
   import jsfetch; jsfetch.fetch(url)
 """
-import re, sys, time, subprocess, json
+import os, re, sys, time, subprocess, json
 
 def _sh(cmd, timeout=60):
     """Ruleaza o comanda shell (uid 2000) prin adb_client daca e disponibil."""
     try:
-        sys.path.insert(0, "/data/data/net.sys32.agent/files/python")
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import adb_client
         return str(adb_client.shared().shell(cmd))
     except Exception:
@@ -43,8 +43,11 @@ def _a11y_read(max_nodes=200):
     try:
         import json as _j, socket
         port = None
-        for p in ("/data/data/net.sys32.agent/files/bridge.port",
-                  "/data/data/net.sys32.agent/files/home/bridge.port"):
+        _here = os.path.dirname(os.path.abspath(__file__))
+        _app = "/data/data/net.sys32.agent/files"
+        for p in (os.path.join(_here, "bridge.port"),
+                  os.path.join(_app, "bridge.port"),
+                  os.path.join(_app, "home", "bridge.port")):
             try:
                 port = int(open(p).read().strip()); break
             except Exception:
@@ -89,6 +92,28 @@ def current_url():
     m = re.search(r"dat=(\S+)", r or "")
     return m.group(1) if m else ""
 
+_BROWSER = {"pkg": None}
+
+
+def _browser_pkg():
+    """Pachetul browserului REAL de pe device.
+
+    BUG reparat: codul vechi facea `am force-stop com.android.chrome` si pornea
+    intentul VIEW presupunand Chrome. Pe acest device exista DOAR com.brave.browser
+    -> force-stop era no-op, iar verificarea de URL respingea la infinit si
+    fetch() ardea 322s pana la timeout.
+    """
+    if _BROWSER["pkg"]:
+        return _BROWSER["pkg"]
+    for cand in ("com.android.chrome", "com.brave.browser",
+                 "org.mozilla.firefox", "com.opera.browser", "com.sec.android.app.sbrowser"):
+        if "package:" + cand in _sh("pm list packages %s" % cand):
+            _BROWSER["pkg"] = cand
+            return cand
+    _BROWSER["pkg"] = "com.android.chrome"
+    return _BROWSER["pkg"]
+
+
 def fetch(url, scrolls=0, wait=7, min_texts=15, max_wait=30, stop_on_consent=True,
           verify_url=True):
     """Deschide url in Chrome, asteapta randarea JS, intoarce lista de texte vizibile.
@@ -98,17 +123,26 @@ def fetch(url, scrolls=0, wait=7, min_texts=15, max_wait=30, stop_on_consent=Tru
     min_texts   = opreste asteptarea cand are atatea texte (incarcare adaptiva)
     verify_url  = verifica ca tab-ul activ e chiar URL-ul cerut (evita taburi vechi)
     """
-    _sh("am force-stop com.android.chrome"); time.sleep(1)
+    pkg = _browser_pkg()
+    _sh("am force-stop %s" % pkg); time.sleep(1)
     _sh("am start -a android.intent.action.VIEW -d '%s'" % url)
     t0 = time.time()
     textos, metoda = [], None
+    mismatches = 0
     while time.time() - t0 < max_wait:
         time.sleep(wait if not textos else 2)
-        # ★ verificare URL (evita sa citim un tab vechi din Chrome)
+        # ★ verificare URL (evita sa citim un tab vechi din Chrome/Brave).
+        # BUG reparat: fara limita, un URL care nu se potriveste niciodata (browser
+        # inexistent / redirect) facea bucla sa arda tot max_wait (masurat: 322s).
         if verify_url:
             cu = current_url()
             if cu and url.split("//")[-1].split("/")[0] not in cu:
+                mismatches += 1
+                if mismatches >= 3:
+                    # nu insista: intoarce gol, ca apelantul sa stie ca a esuat
+                    return []
                 continue
+            mismatches = 0
         xml, ok = _uia_dump()
         if ok:
             textos = _texts_from_xml(xml); metoda = "uiautomator"
