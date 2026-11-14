@@ -50,13 +50,19 @@ PROOT = "/data/local/tmp/agent_proot"
 PROOT_SRC = "/data/local/tmp/proot_exec.so"
 ENVV = "/usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-# modulele pe care le foloseste stack-ul (verificate prin importlib)
-PKGS = ["requests", "lxml", "trafilatura", "feedparser", "justext",
-        "bs4", "brotli", "parsel", "quickjs"]
+# PACHETELE DE BAZA: fara acestea stack-ul nu merge deloc.
+# Masurat pe un rootfs Debian PROASPAT (extras din agentroot.tar.gz): toate 7
+# se instaleaza in ~28s. Fara ele nu se poate extrage nimic.
+PKGS = ["requests", "lxml", "trafilatura", "feedparser", "justext", "bs4", "parsel"]
 
-# numele pip difera la 3 dintre ele
+# OPtIONALE: se compileaza (quickjs are nevoie de Python.h) si pot esua pe un
+# Debian gol, unde apt nu poate aduce python3-dev. Lipsa lor NU e un esec:
+# doar modurile js/deep (quickjs) si site-urile cu Content-Encoding br (brotli)
+# sunt afectate - si brotli are fallback oricum.
+OPTIONAL = ["brotli", "quickjs"]
+
 PIP = ["requests", "lxml", "trafilatura", "feedparser", "justext",
-       "beautifulsoup4", "brotli", "parsel", "quickjs"]
+       "beautifulsoup4", "parsel"]
 
 RETRY_AFTER = 6 * 3600
 _LOCK = threading.Lock()
@@ -157,21 +163,55 @@ def _write_installer():
     Un fisier are zero citare: shell-ul il citeste si il executa.
     """
     script = """#!/bin/sh
-set -e
+# Instalare pe Debian PROASPAT. Totul tolerat: un pachet care nu se compileaza
+# NU are voie sa duca tot restul cu el (bug prins pe un rootfs gol: quickjs nu
+# avea Python.h si a facut rollback la TOATE celelalte 8 pachete).
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-# python3-dev da Python.h; fara el quickjs nu se compileaza
+export DEBIAN_FRONTEND=noninteractive
+
+try_apt() {
+    apt-get update -qq >/dev/null 2>&1 || return 1
+    apt-get install -y --no-install-recommends "$@" >/dev/null 2>&1
+}
+
+# 1. python3-dev da Python.h (necesar doar pentru quickjs, care se compileaza).
+#    Pe un rootfs gol apt-get update poate esua (fara surse/retea) - nu insistam.
 if ! ls /usr/include/python3*/Python.h >/dev/null 2>&1; then
-    apt-get update -qq >/dev/null 2>&1 || true
-    apt-get install -y --no-install-recommends python3-dev >/dev/null 2>&1 || true
+    try_apt python3-dev || try_apt python3-dev || true
 fi
-# pip nu exista in Debian din cutie
+
+# 2. pip nu exista in Debian din cutie
 if ! python3 -m pip --version >/dev/null 2>&1; then
-    curl -sSL -o /tmp/gp.py https://bootstrap.pypa.io/get-pip.py || exit 3
-    python3 /tmp/gp.py --break-system-packages >/dev/null 2>&1 || exit 4
+    if try_apt python3-pip; then
+        :
+    else
+        curl -sSL -o /tmp/gp.py https://bootstrap.pypa.io/get-pip.py 2>/dev/null && \
+            python3 /tmp/gp.py --break-system-packages >/dev/null 2>&1 || true
+    fi
 fi
-python3 -m pip install --break-system-packages --root-user-action=ignore -q %s 2>&1 | tail -6
-python3 -c "import importlib.util as u;m=[x for x in %r if not u.find_spec(x)];print('FINAL:'+('OK' if not m else 'MISS:'+','.join(m)))"
-""" % (" ".join(PIP), PKGS)
+
+PIPFLAGS="--break-system-packages --root-user-action=ignore -q"
+
+# 3. PACHETELE DE BAZA - acestea trebuie sa reuseasca.
+#    quickjs e separat: se compileaza si poate esua pe un rootfs fara Python.h.
+python3 -m pip install $PIPFLAGS requests lxml trafilatura feedparser justext beautifulsoup4 parsel 2>&1 | tail -4
+
+# 4. OPTIONALE (nu blocheaza nimic daca esueaza)
+python3 -m pip install $PIPFLAGS quickjs 2>&1 | tail -3 || true
+python3 -m pip install $PIPFLAGS brotli 2>&1 | tail -3 || true
+
+# 5. VERDICT: 'OK' doar daca pachetele DE BAZA sunt acolo.
+#    quickjs lipsa nu e esec (doar modurile js/deep nu merg).
+python3 -c "
+import importlib.util as u
+base=['requests','lxml','trafilatura','feedparser','justext','bs4','parsel']
+opt=['quickjs','brotli']
+miss=[x for x in base if not u.find_spec(x)]
+omiss=[x for x in opt if not u.find_spec(x)]
+print('FINAL:' + ('OK' if not miss else 'MISS:'+','.join(miss)))
+print('OPTIONAL:' + (','.join(omiss) if omiss else 'all'))
+"
+"""
     try:
         import adb_client
         import base64
@@ -201,11 +241,15 @@ def ensure(force=False, timeout=1500):
         out = _sh("%s 2>&1" % _wrap("sh /mnt/host/agent_scraper_install.sh"), timeout=timeout)
         ok = "FINAL:OK" in out
         missing = []
+        optional = []
         for line in out.splitlines():
             if "FINAL:MISS:" in line:
                 missing = [m for m in line.split("FINAL:MISS:", 1)[1].split(",") if m]
-        res = {"ok": ok, "missing": missing, "secs": round(time.time() - t0, 1),
-               "out": out[-1200:]}
+            if line.startswith("OPTIONAL:"):
+                v = line.split("OPTIONAL:", 1)[1].strip()
+                optional = [] if v == "all" else [m for m in v.split(",") if m]
+        res = {"ok": ok, "missing": missing, "optional_missing": optional,
+               "secs": round(time.time() - t0, 1), "out": out[-1200:]}
         if ok:
             try:
                 open(MARKER, "w").write(json.dumps({"at": int(time.time()), "pkgs": PKGS}))
