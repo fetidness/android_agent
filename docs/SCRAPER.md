@@ -247,3 +247,70 @@ pe o singura instanta si throughput-ul cade de la 5.4 la 1.6 pagini/s.
   cu calitate identica (+1% chars, +0.3 cuvinte boilerplate).
 - Motoare moarte pe acest device (blocate pe IP): DDG, Brave, Ecosia, Mojeek, Startpage,
   toate instantele SearXNG, Reddit, X. Viabil: **Bing (cu warm-up)**, Wikipedia, marginalia.
+
+---
+
+# Rulare in Debian (proot) — verificat 14 nov 2026
+
+Stack-ul complet merge si in mediul Debian, nu doar pe Android. Instalare:
+
+```bash
+cd workspace/tools
+bash install-debian.sh
+```
+
+Scriptul face tot: bootstrapeaza `pip` (Debian nu il are), instaleaza `python3-dev`
+(pentru `Python.h`, altfel `quickjs` nu se compileaza), instaleaza dependintele si
+ruleaza o verificare reala (extrage o pagina si cere peste 5000 de caractere).
+
+## BUG-ul care conta: threadurile fac extractia de 12x MAI LENTA
+
+Pe Python 3.13 din Debian, `trafilatura` sub threaduri e dezastruos:
+
+| mod | timp |
+|---|---|
+| serial | 0.44s |
+| 2 threaduri | **5.54s** |
+| 4 threaduri | **8.14s** |
+
+Cauza: trafilatura e bucla Python pura, deci GIL-ul le serializeaza cu overhead.
+Pe Android (py3.14) efectul e mult mai mic, de aceea nu se vazuse.
+
+`multiprocessing` NU e o solutie in proot: lipseste `/dev/shm`, deci
+`FileNotFoundError: _multiprocessing.SemLock` la orice `Pool`/`Queue`. Nu se poate
+crea nici cu `mkdir` (Permission denied).
+
+## Fix-ul: pagina se proceseaza in DOUA FAZE
+
+1. **reteaua in paralel** (threaduri) — socket-ul elibereaza GIL-ul, deci merge bine
+2. **extractia serial** (sau pe procese, daca se cere)
+
+Masurat pe 20 de pagini:
+
+| abordare | timp | viteza |
+|---|---|---|
+| totul in threaduri, w=8 | 37.9s | 0.5 p/s |
+| procese separate, w=4 | 15.2s | 1.3 p/s |
+| **doua faze, w=16** | **2.1s** | **9.6 p/s** |
+
+Adica **21x mai rapid**, cu aceeasi calitate (0 dirty, 0 mojibake).
+E implementat in `scrape2.pages()` ca **implicit**; `procs=True` ramane disponibil
+pentru loturi mici unde extractia chiar domina.
+
+## Functii disponibile
+
+```python
+scrape2.health()                     # stare dependinte
+scrape2.search(q, n=5)               # Bing (cu sesiune calda)
+scrape2.pages(urls, workers=16)      # doua faze, implicit
+scrape2.one(url)                     # o pagina
+scrape2.search_pages(q, n=5)         # cauta + extrage
+scrape2.rescue_walls(results)        # a 2-a trecere pe botwall:*
+scrape2.merge(results, fixed)
+```
+
+## xworker.py
+
+Proces extractor care citeste cereri JSON pe stdin (`{"id","url"}` sau
+`{"id","html": base64}`) si scrie `{"id","chars","text","how","err"}` pe stdout.
+Nu foloseste `multiprocessing`, deci merge si unde `/dev/shm` lipseste.

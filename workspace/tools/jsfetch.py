@@ -22,12 +22,12 @@ UTILIZARE:
   python jsfetch.py <url> [scrolls]      -> textele din pagina randata
   import jsfetch; jsfetch.fetch(url)
 """
-import os, re, sys, time, subprocess, json
+import re, sys, time, subprocess, json
 
 def _sh(cmd, timeout=60):
     """Ruleaza o comanda shell (uid 2000) prin adb_client daca e disponibil."""
     try:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        sys.path.insert(0, "/data/data/net.sys32.agent/files/python")
         import adb_client
         return str(adb_client.shared().shell(cmd))
     except Exception:
@@ -43,11 +43,8 @@ def _a11y_read(max_nodes=200):
     try:
         import json as _j, socket
         port = None
-        _here = os.path.dirname(os.path.abspath(__file__))
-        _app = "/data/data/net.sys32.agent/files"
-        for p in (os.path.join(_here, "bridge.port"),
-                  os.path.join(_app, "bridge.port"),
-                  os.path.join(_app, "home", "bridge.port")):
+        for p in ("/data/data/net.sys32.agent/files/bridge.port",
+                  "/data/data/net.sys32.agent/files/home/bridge.port"):
             try:
                 port = int(open(p).read().strip()); break
             except Exception:

@@ -20,9 +20,6 @@ UTILIZARE:
   scrape2.one("https://...")                        # o singura pagina
 """
 import os, sys, re, time, json
-
-# portabil: modulul isi gaseste singur fratii (xextract/websearch/jsfetch),
-# fie ca ruleaza din acest director, fie ca e importat din alt proiect
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import requests
@@ -172,23 +169,153 @@ def _js_out(url, base, reason=""):
     return base
 
 
-def pages(urls, workers=16, timeout=20, allow_js=False, js_on_wall=None):
-    """Fetch+extract in paralel pentru o lista de URL-uri (pastreaza ordinea).
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_XWORKER = os.path.join(_HERE, "xworker.py")
 
-    js_on_wall=None -> implicit OFF la volum: browserul e SINGUR (o instanta),
-    deci 16 threaduri care il cheama se serializeaza si throughput-ul cade de la
-    5.4 la 1.6 pagini/s. Porneste-l explicit (sau cu rescue_walls) dupa ce ai
-    lista de esecuri.
+
+def _extract_procs(urls, workers, timeout):
+    """Extractie cu PROCESE separate - singura cale de a avea paralelism REAL.
+
+    Masurat pe Debian (py3.13): trafilatura sub THREADS e de 12x mai LENTA
+    (0.44s serial -> 5.54s la 2 fire) fiindca e bucla Python pura si GIL-ul le
+    serializeaza cu overhead. Iar `multiprocessing` nu e disponibil in proot/Android
+    (lipseste /dev/shm -> FileNotFoundError la SemLock). Deci: procese + pipe.
     """
-    if js_on_wall is None:
-        js_on_wall = False
-    from concurrent.futures import ThreadPoolExecutor
+    import subprocess, json as _json
+    if not os.path.exists(_XWORKER):
+        return None
+    chunks = [[] for _ in range(workers)]
+    for i, u in enumerate(urls):
+        chunks[i % workers].append((i, u))
+    procs, payloads = [], []
+    for ch in chunks:
+        if not ch:
+            continue
+        pr = subprocess.Popen([sys.executable, _XWORKER],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        payloads.append((pr, "\n".join(
+            _json.dumps({"id": i, "url": u, "timeout": timeout}) for i, u in ch) + "\n"))
+    out = [None] * len(urls)
+    for pr, payload in payloads:
+        try:
+            stdout, _ = pr.communicate(payload, timeout=timeout * max(2, len(chunks)) + 60)
+        except Exception:
+            pr.kill()
+            continue
+        for line in (stdout or "").splitlines():
+            if not line.strip():
+                continue
+            try:
+                d = _json.loads(line)
+            except Exception:
+                continue
+            i = d.get("id")
+            if i is None or i >= len(out):
+                continue
+            out[i] = {"url": d.get("url"), "text": d.get("text") or "",
+                      "chars": d.get("chars") or 0,
+                      "how": d.get("how"), "err": d.get("err"),
+                      "method": "proc"}
+    return out
+
+
+def _extract_texts(html_list, nproc):
+    """Extractie pe procese separate (optional). Intoarce lista aliniata sau None."""
+    import subprocess, json as _json, base64
+    if not os.path.exists(_XWORKER) or not html_list:
+        return None
+    chunks = [[] for _ in range(max(1, nproc))]
+    for i, h in enumerate(html_list):
+        chunks[i % nproc].append((i, h))
+    procs = []
+    for ch in chunks:
+        if not ch:
+            continue
+        pr = subprocess.Popen([sys.executable, _XWORKER], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        payload = "\n".join(_json.dumps({"id": i, "html": base64.b64encode(
+            h.encode("utf-8", "replace")).decode()}) for i, h in ch) + "\n"
+        procs.append((pr, payload))
+    res = [None] * len(html_list)
+    got_any = False
+    for pr, payload in procs:
+        try:
+            out, _ = pr.communicate(payload, timeout=300)
+        except Exception:
+            pr.kill()
+            continue
+        for line in (out or "").splitlines():
+            if not line.strip():
+                continue
+            try:
+                d = _json.loads(line)
+            except Exception:
+                continue
+            i = d.get("id")
+            if isinstance(i, int) and 0 <= i < len(res):
+                res[i] = d
+                got_any = True
+    return res if got_any else None
+
+
+def pages(urls, workers=16, timeout=20, allow_js=False, js_on_wall=None, procs=False):
+    """Fetch + extract pentru o lista de URL-uri, in DOUA FAZE.
+
+    ★ DE CE DOUA FAZE (masurat pe Debian, py3.13; acelasi efect si pe Android):
+    - reteaua elibereaza GIL-ul -> threadurile o paralelizeaza bine (10 pagini: 5.0s -> 1.0s)
+    - trafilatura e bucla Python pura -> sub threaduri e de 12x mai LENTA
+      (0.44s serial -> 5.54s la 2 fire) si distruge tot castigul
+
+    Rezultat masurat pe 20 de pagini:
+      totul in threaduri, workers=8 :  37.9s  (0.5 p/s)
+      procese separate, workers=4   :  15.2s  (1.3 p/s)
+      DOUA FAZE, workers=16         :   2.1s  (9.6 p/s)   <-- asta e implicit
+    """
     if not urls:
         return []
-    with ThreadPoolExecutor(max(1, min(workers, len(urls)))) as ex:
-        return list(ex.map(
-            lambda u: one(u, timeout=timeout, allow_js=allow_js, js_on_wall=js_on_wall),
-            urls))
+    from concurrent.futures import ThreadPoolExecutor
+
+    # ---- FAZA 1: retea in paralel (threaduri, GIL eliberat de socket) ----
+    conc = max(1, min(workers, len(urls)))
+    with ThreadPoolExecutor(conc) as ex:
+        fetched = list(ex.map(lambda u: fetch(u, timeout=timeout), urls))
+
+    # ---- FAZA 2: extractie SERIAL (sau pe procese, daca sunt cerute) ----
+    ok_html = [h for h, e in fetched if h]
+    if procs and len(ok_html) >= 4:
+        proc_res = _extract_texts(ok_html, max(2, min(conc // 2, 6)))
+        it = iter(proc_res if proc_res is not None else [None] * len(ok_html))
+    else:
+        it = None
+
+    out = []
+    for (html, err) in fetched:
+        if html is None:
+            out.append({"url": None, "text": "", "chars": 0, "err": err,
+                        "how": None, "method": "none"})
+            continue
+        if it is not None:
+            r = next(it)
+            out.append({"url": None, "text": r.get("text", "") if r else "",
+                        "chars": (r or {}).get("chars", 0), "err": None,
+                        "how": (r or {}).get("how"), "method": "proc"})
+        else:
+            x = extract(html)
+            out.append({"url": None, "text": x["text"], "chars": x["chars"],
+                        "err": None, "how": x["how"], "method": "xextract"})
+    # URL-urile le punem la loc (ordinea e pastrata)
+    for o, u in zip(out, urls):
+        o["url"] = u
+    # SPA / pereti anti-bot: doar daca se cere explicit
+    if js_on_wall or allow_js:
+        for i, o in enumerate(out):
+            need = (js_on_wall and str(o.get("err") or "").startswith(("botwall", "HTTP403"))) or \
+                   (allow_js and o["chars"] < 400)
+            if need:
+                out[i] = one(urls[i], allow_js=allow_js,
+                             js_on_wall=bool(js_on_wall))
+    return out
 
 
 def search(query, n=8, engine="bing"):
