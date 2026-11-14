@@ -417,6 +417,31 @@ def _fix_rust():
     return "rust launcher"
 
 
+def _chk_debian_deps():
+    """Debian-ul din proot vine GOL la instalarea la rece (Android are pachetele in APK)."""
+    try:
+        import debian_deps
+        miss = debian_deps.check()
+    except Exception:
+        return []
+    return ["lipsesc in Debian: " + ",".join(miss)] if miss else []
+
+
+def _fix_debian_deps():
+    """Instaleaza dependintele de scraping in Debian (idempotent, prin shell uid 2000).
+
+    NU blocheaza pornirea: ensure() e sincron dar ruleaza o singura data, iar
+    check() e un singur import (~1s). Daca reuseste, scrie marker si nu se mai
+    repeta; daca esueaza, reincearca dupa RETRY_AFTER (6h).
+    """
+    try:
+        import debian_deps
+        r = debian_deps.ensure(timeout=1500)
+        return "debian deps: ok" if r.get("ok") else "debian deps: " + str(r.get("error") or r.get("missing"))
+    except Exception as e:
+        return "debian deps: " + type(e).__name__
+
+
 # (nume, faze, check, fix)
 INVARIANTS = (
     ("launchers", ("startup", "build", "error", "full"), _chk_launchers, _fix_launchers),
@@ -432,6 +457,10 @@ INVARIANTS = (
     ("sysconfig", ("build", "error", "full"), _chk_sysconfig, _fix_sysconfig),
     ("toolchain_parts", ("full",), _chk_full_dirs, _fix_full_dirs),
     ("adb_keys", ("full",), _chk_adbkeys, _fix_adbkeys),
+    # Debian-ul din proot porneste GOL dupa instalarea APK: pachetele Android sunt
+    # in APK, cele Debian trebuie instalate o data. La startup check-ul e ~1s
+    # (un import), iar fix-ul ruleaza doar daca lipseste ceva.
+    ("debian_deps", ("startup", "build", "error", "full"), _chk_debian_deps, _fix_debian_deps),
 )
 
 
