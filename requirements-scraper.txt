@@ -1,5 +1,8 @@
-# dependintele scraperului (workspace/tools/scraper.py)
-# instalare:  python3 -m pip install -r requirements-scraper.txt
+# dependintele stack-ului de scraping (workspace/tools/, assets/python/)
+# instalare Debian:  bash workspace/tools/install-debian.sh
+# instalare manuala: python3 -m pip install -r requirements-scraper.txt
+#
+# scraper.py (scraperul original)
 requests
 lxml
 parsel
@@ -11,7 +14,6 @@ htmldate
 quickjs
 brotli
 charset-normalizer
-
-# xextract.py (extractie cu auto-reparare) + scrape2.py (pipeline)
+# xextract.py (extractie cu auto-reparare) + scrape2.py (pipeline) + websearch.py
 selectolax>=1.0.2
 beautifulsoup4

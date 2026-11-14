@@ -36,6 +36,44 @@ def _warm_bing():
         return False
     return True
 
+def _ddg_html(q, n=10):
+    """Fallback: DuckDuckGo HTML. Poate da 202 (CAPTCHA) -> intoarce []."""
+    try:
+        r = _S.post("https://html.duckduckgo.com/html/", data={"q": q}, timeout=20)
+        if r.status_code != 200 or "result__a" not in r.text:
+            return []
+        s = BeautifulSoup(r.text, "lxml")
+        out, seen = [], set()
+        for a in s.select("a.result__a"):
+            href = a.get("href") or ""
+            if href.startswith("//duckduckgo.com/l/"):
+                m = re.search(r"uddg=([^&]+)", href)
+                if m:
+                    from urllib.parse import unquote
+                    href = unquote(m.group(1))
+            if not href.startswith("http") or href in seen:
+                continue
+            seen.add(href)
+            out.append({"title": a.get_text(" ", strip=True), "url": href, "site": ""})
+            if len(out) >= n:
+                break
+        return out
+    except Exception:
+        return []
+
+
+def _wiki_fallback(q, n=5):
+    """Ultimul refugiu: Wikipedia nu e niciodata blocata. Enciclopedic, dar non-gol."""
+    try:
+        res = wikipedia(q, n)
+        if isinstance(res, dict):
+            return []
+        return [{"title": x.get("title", ""), "url": x.get("url", ""), "site": "wikipedia.org"}
+                for x in res]
+    except Exception:
+        return []
+
+
 def _try(fn, *a, tries=3, pause=2.0):
     """Cheama fn cu retry/backoff (pt rate-limit tranzitoriu)."""
     last = None
@@ -53,12 +91,14 @@ def bing(q, n=10):
         _warm_bing()
         r = _S.get("https://www.bing.com/search",
                    params={"q": q, "setlang": "en", "cc": "US"}, timeout=20)
-        # stub = raspuns mic, fara rezultate organice -> reincearca o data
-        if len(r.text) < 150000 and "b_algo" not in r.text:
-            _S.get("https://www.bing.com/search",
-                   params={"q": q, "setlang": "en", "cc": "US"}, timeout=20)
+        # STUB: Bing poate raspunde 200 cu o coaja JS (60-80KB) si ZERO rezultate.
+        # Daca dupa reincercare tot nu are b_algo, iesim REPEDE: insista doar
+        # pierde ~20s si oricum nu ajuta (rate-limit pe IP).
+        if "b_algo" not in r.text:
             r = _S.get("https://www.bing.com/search",
                        params={"q": q, "setlang": "en", "cc": "US"}, timeout=20)
+        if "b_algo" not in r.text:
+            return []
         s = BeautifulSoup(r.text, "lxml")
         out, seen = [], set()
         for li in s.select("li.b_algo"):
@@ -117,15 +157,35 @@ def ddg(q, n=10):
             for a in s.select("a.result__a")[:n]]
 
 def search(q, engine="auto", n=10):
-    """Dispecer: bing -> wikipedia -> marginalia. Returneaza primul cu rezultate."""
-    if engine == "auto":
-        for fn in (bing, wikipedia, marginalia):
+    """Dispecer cu lant de fallback. NU intoarce niciodata gol fara sa spuna de ce.
+
+    Ordine auto: bing -> ddg_html -> wikipedia.
+    Bing e cel mai bun dar se rate-limiteaza pe IP (raspunde 200 cu o coaja JS
+    de 60-80KB si zero rezultate). De aceea lantul continua, iar rezultatul
+    spune pe ce motor s-a obtinut.
+    """
+    if engine != "auto":
+        fn = globals().get(engine)
+        if fn is None:
+            return {"engine": None, "results": [], "error": "motor necunoscut: %s" % engine}
+        res = fn(q, n)
+        if isinstance(res, dict):
+            return {"engine": engine, "results": [], "error": res.get("error")}
+        return {"engine": engine, "results": res}
+
+    tried = []
+    for name, fn in (("bing", bing), ("ddg_html", _ddg_html), ("wikipedia", _wiki_fallback)):
+        try:
             res = fn(q, n)
-            if res and not isinstance(res, dict):
-                return {"engine": fn.__name__, "results": res}
-        return {"engine": None, "results": []}
-    res = globals()[engine](q, n)
-    return {"engine": engine, "results": res if not isinstance(res, dict) else []}
+        except Exception as e:
+            tried.append("%s:%s" % (name, type(e).__name__))
+            continue
+        if res and not isinstance(res, dict):
+            return {"engine": name, "results": res, "tried": tried}
+        tried.append(name)
+    return {"engine": None, "results": [], "tried": tried,
+            "error": "toate motoarele au esuat (rate-limit?): " + ",".join(tried)}
+
 
 if __name__ == "__main__":
     import sys

@@ -314,3 +314,52 @@ scrape2.merge(results, fixed)
 Proces extractor care citeste cereri JSON pe stdin (`{"id","url"}` sau
 `{"id","html": base64}`) si scrie `{"id","chars","text","how","err"}` pe stdout.
 Nu foloseste `multiprocessing`, deci merge si unde `/dev/shm` lipseste.
+
+---
+
+# "Out of the box" — ce a fost verificat (14 nov 2026)
+
+Test facut intr-un **venv curat** (site-packages gol), instalat DOAR din
+`requirements-scraper.txt`, ca sa fie exact Experienta unui utilizator nou:
+
+```
+python3 -m venv venvtest
+venvtest/bin/python gp.py                       # doar pip
+venvtest/bin/python -m pip install -r requirements-scraper.txt
+venvtest/bin/python -c "import scrape2; scrape2.health()"
+  -> health: ALL OK
+venvtest/bin/python -c "scrape2.one('https://realpython.com/async-io-python/')"
+  -> 46509 caractere via xextract
+```
+
+Pipeline complet in acelasi venv: 8/8 pagini, 0 dirty.
+
+## Fallback la cautare (fix)
+
+**Simptom:** `search()` intorcea uneori **0 rezultate**, fara explicatie.
+**Cauza:** Bing se rate-limiteaza pe IP si raspunde `200` cu o coaja JS de
+60-80KB, fara niciun `b_algo`. Codul vechi reincerca de 3 ori acelasi endpoint
+(degeaba, ~20s pierdute) si apoi returna lista goala.
+
+**Fix:** lant de motoare, cu raportarea celui care a raspuns:
+
+```
+bing -> ddg_html (DuckDuckGo HTML, cu decodare uddg=) -> wikipedia
+```
+
+`websearch.search()` intoarce `{engine, results, tried}` — deci se vede PE CE motor
+s-a obtinut si de ce au esuat celelalte. Daca toate cad, `error` spune exact ce s-a
+incercat. `scrape2.search()` intoarce mereu o **lista** (consistent), iar
+`scrape2.search_pages()` merge mai departe normal.
+
+Verificat: cu `bing` fortat sa esueze, lantul a cazut pe `wikipedia` si a intors
+2 rezultate in loc de 0.
+
+## Ce inca NU e acoperit
+
+- **Bing rate-limit** e tranzitoriu (revine in cateva minute). Fallback-ul acopera
+  perioada, dar calitatea scade (Wikipedia e enciclopedic, nu web).
+- **Reddit / X / Instagram**: blocare pe IP, nu se rezolva din cod.
+- **`jsfetch.py`** are nevoie de `adb_client` + un browser real pe device. In Debian
+  pur (fara bridge-ul aplicatiei) functia nu poate deschide un browser — restul
+  stack-ului merge independent.

@@ -318,12 +318,19 @@ def pages(urls, workers=16, timeout=20, allow_js=False, js_on_wall=None, procs=F
     return out
 
 
-def search(query, n=8, engine="bing"):
-    """Cautare web (Bing cu sesiune calda - cel mai fiabil pe acest device)."""
+def search(query, n=8, engine="auto"):
+    """Cautare web. Intoarce LISTA de rezultate (nu dict-ul motorului).
+
+    Lantul din websearch face fallback automat: bing -> ddg_html -> wikipedia,
+    ca o cautare sa nu intoarca niciodata gol doar pentru ca un motor e
+    rate-limitat. Daca vrei si numele motorului, foloseste websearch.search().
+    """
     try:
         import websearch
         r = websearch.search(query, engine=engine, n=n)
-        return r.get("results", []) if isinstance(r, dict) else (r or [])
+        if isinstance(r, dict):
+            return r.get("results") or []
+        return r or []
     except Exception:
         return []
 
