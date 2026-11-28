@@ -1342,6 +1342,9 @@ class MainActivity : AppCompatActivity() {
         if (!setupDone()) {
             root.postDelayed({ onPermissionsMaybeComplete() }, 250)
         }
+        // ★ IDLE: fara excluderea din Doze tunelul moare dupa ~30 min de repaus; o cerem
+        // la fiecare revenire in aplicatie cat timp nu e acordata (metoda iese imediat daca e).
+        try { requestIgnoreBatteryOptimizations() } catch (_: Exception) {}
         // ★ La revenirea in prim-plan, Android re-layoutuieste tot TextView-ul (poate dura):
         // daca urmaream coada, ne asezam la fund DUPA layout, nu inainte.
         if (followTail) {

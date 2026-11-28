@@ -41,7 +41,7 @@ class AgentService : Service() {
 
         /** Cat de des verificam tunelul. 60s: suficient de rapid ca sa nu fie observabil
          *  ca "offline", destul de rar ca sa nu coste baterie. */
-        const val TUNNEL_WATCHDOG_MS = 60_000L
+        const val TUNNEL_WATCHDOG_MS = 30_000L
 
         const val CHANNEL_ID = "agent_bg"
         const val NOTIF_ID = 4711
@@ -55,6 +55,21 @@ class AgentService : Service() {
 
         /** Porneste serviciul DOAR daca nu ruleaza deja (idempotent).
          *  Inlocuieste vechiului GuardService.start() care crea un al doilea FGS. */
+        /**
+         * ★ IDLE: fara excluderea din optimizarea bateriei, Doze taie reteaua si ingheata
+         * alarmele, iar tunelul (si agentul) mor dupa ~30-60 min de repaus. Chat/other apps
+         * primesc excluderea; valoarea se verifica la fiecare pornire a serviciului.
+         */
+        fun ensureBatteryExempt(ctx: Context) {
+            try {
+                if (android.os.Build.VERSION.SDK_INT < 23) return
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+                if (pm.isIgnoringBatteryOptimizations(ctx.packageName)) return
+                // fara dialog: cererea merge doar dintr-o activitate; din serviciu doar semnalam
+                android.util.Log.w("AgentTunnel", "app NU e exclusa din optimizarea bateriei -> Doze poate opri tunelul")
+            } catch (_: Exception) {}
+        }
+
         fun ensureRunning(ctx: Context) {
             try {
                 if (running && instance != null) return
@@ -88,6 +103,11 @@ class AgentService : Service() {
                 try {
                     Thread.sleep(TUNNEL_WATCHDOG_MS)
                     // daca operatorul a activat tunelul si procesul a murit -> il repornim
+                    // ★ IDLE PERMANENT: wake lock-ul are timeout 30 min si NU se reinoia
+                    // decat la inceputul unui task. Cu telefonul lasat degeaba, CPU-ul
+                    // adormea si watchdog-ul (Thread.sleep) insusi era inghetat -> tunelul
+                    // putea ramane mort. Reimprospatam lock-ul la fiecare tick.
+                    renewWakeLock(this@AgentService)
                     val r = AgentTunnel.ensureRunning(applicationContext)
                     if (r == "restarted") {
                         android.util.Log.i("AgentTunnel", "watchdog: tunel repornit (total ${AgentTunnel.restarts})")
@@ -178,6 +198,7 @@ class AgentService : Service() {
         startForegroundCompat()
         acquireWakeLock()
         running = true
+        ensureBatteryExempt(applicationContext)
         startTunnelWatchdog()          // ridica tunelul daca a murit, la fiecare 60s
         // o verificare imediata: daca operatorul are tunelul activ, nu asteptam primul tick
         try { if (AgentTunnel.ensureRunning(applicationContext) == "restarted") notifyState() } catch (_: Exception) {}
@@ -244,17 +265,22 @@ class AgentService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // utilizatorul a dat "swipe" din recents: repornim serviciul (agentul isi continua munca)
+        // utilizatorul a dat "swipe" din recents: repornim serviciul (agentul isi continua munca).
+        // Pe Android 12+ pornirea unui FGS din background e refuzata -> plasam si alarma de
+        // siguranta, care reporneste prin BootReceiver (setExactAndAllowWhileIdle trece de Doze).
         try {
             val restart = Intent(applicationContext, AgentService::class.java).setAction(ACTION_START)
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(restart)
             else startService(restart)
         } catch (_: Exception) {}
+        try { GuardService.schedule(applicationContext) } catch (_: Exception) {}
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         stopTunnelWatchdog()
+        // daca serviciul moare (nu doar se recreaza), alarma de siguranta il readuce
+        try { GuardService.schedule(applicationContext) } catch (_: Exception) {}
         if (instance === this) instance = null
         releaseWakeLock()
         running = false

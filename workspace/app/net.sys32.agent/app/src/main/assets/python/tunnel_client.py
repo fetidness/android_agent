@@ -12,6 +12,27 @@ VPS_PORT = int(sys.argv[2] if len(sys.argv) > 2 else os.environ.get("TUNNEL_PORT
 _MODEL_ARG = (sys.argv[3] if len(sys.argv) > 3 else "").strip()
 ADB_HOST, ADB_PORT = "127.0.0.1", 5555
 BUF = 65536
+# ★ IDLE: pe un tunel care sta degeaba ore intregi, NAT-ul operatorului si firewall-ul
+# VPS-ului arunca silentios conexiunile (fara FIN/RST) si recv() atarna la infinit.
+# Keepalive TCP + timeout de citire transforma "conexiune moarta" in exceptie -> reconectare.
+RECV_TIMEOUT = 45      # s; fara nici un octet de la VPS in 45s => tratam ca moarta
+RETRY_S = 5            # backoff scurt: cat mai putin timp "offline" dupa o cazatura
+
+def _tune(sock, timeout=RECV_TIMEOUT):
+    """Keepalive agresiv + timeout de citire, ca o conexiune moarta sa fie detectata."""
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        # valorile reale sunt in secunde pe Linux/Android
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 20)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 10)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+    except Exception:
+        pass
+    try:
+        sock.settimeout(timeout)
+    except Exception:
+        pass
 
 # ---- IDENTITATE (protectie: sa nu expunem telefonul GRESIT pe internet public) ----
 # Pe Samsung, scriptul rula si deschidea canal catre adbd-ul LOCAL (127.0.0.1:5555),
@@ -91,6 +112,7 @@ def serve_data(data_sock):
     """Deschide conexiune catre adbd local si face pipe."""
     try:
         adb = socket.create_connection((ADB_HOST, ADB_PORT), timeout=10)
+        _tune(adb, None)   # datele pot curge in rafale; acolo nu punem timeout de citire
         print("[data] conectat la adbd local", flush=True)
         pipe(data_sock, adb)
     except Exception as e:
@@ -103,9 +125,9 @@ def control_loop():
     while True:
         try:
             ctrl = socket.create_connection((VPS_HOST, VPS_PORT), timeout=20)
+            _tune(ctrl, RECV_TIMEOUT)
             ctrl.sendall(b"READY\n")
             print(f"[ctrl] conectat la {VPS_HOST}:{VPS_PORT}", flush=True)
-            ctrl.settimeout(None)
             while True:
                 cmd = ctrl.recv(64)
                 if not cmd:
@@ -113,12 +135,14 @@ def control_loop():
                     break
                 if b"NEW" in cmd:
                     d = socket.create_connection((VPS_HOST, VPS_PORT), timeout=20)
+                    _tune(d, None)
                     d.sendall(b"DATA\n")
                     threading.Thread(target=serve_data, args=(d,), daemon=True).start()
                     print("[ctrl] canal de date deschis", flush=True)
         except Exception as e:
-            print(f"[ctrl] eroare: {e} - reincerc in 10s", flush=True)
-        time.sleep(10)
+            print(f"[ctrl] eroare: {e} - reincerc in {RETRY_S}s", flush=True)
+            # fara socket.timeout explicit: "timed out" e semnalul ca legatura a murit in NAT
+        time.sleep(RETRY_S)
 
 if __name__ == "__main__":
     _ok, _model = check_identity()

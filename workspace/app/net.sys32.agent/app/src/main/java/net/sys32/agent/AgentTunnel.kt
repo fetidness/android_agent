@@ -98,7 +98,10 @@ object AgentTunnel {
             val py = File(ctx.applicationInfo.nativeLibraryDir, "libpyexec.so")
             val scripts = File(ctx.filesDir, "python")
             val script = File(scripts, SCRIPT)
-            if (!py.exists() || !script.exists()) return false
+            if (!py.exists() || !script.exists()) { lastError = "libpyexec.so/tunnel_client.py lipsesc"; return false }
+            // nu pornim un proces sortit esecului daca reteaua nu ajunge la VPS
+            val pf = preflight(h, port(ctx))
+            if (pf.isNotEmpty()) { lastError = pf; return false }
 
             killOrphans()
             // al 3-lea arg: modelul care TREBUIE sa fie adbd-ul local. Protectie dovedita
@@ -115,6 +118,7 @@ object AgentTunnel {
             pb.redirectErrorStream(true)
             val p = pb.start()
             proc = p
+            lastError = ""
             lastStartAt = android.os.SystemClock.elapsedRealtime()
             // drenam stdout ca sa nu se blocheze pipe-ul
             Thread {
@@ -125,7 +129,8 @@ object AgentTunnel {
                 } catch (_: Exception) {}
             }.apply { isDaemon = true }.start()
             return true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastError = "pornire: " + (e.message ?: e.javaClass.simpleName)
             return false
         } finally {
             launching = false
@@ -154,6 +159,27 @@ object AgentTunnel {
      * deci orice altceva inseamna ca am pornit tunelul pe telefonul gresit.
      * Se poate suprascrie din prefs (tunnel_expect_model) daca e nevoie.
      */
+    /** Ultimul motiv de esec (diagnostic pentru /tunnel status). */
+    @Volatile var lastError: String = ""
+        private set
+
+    /**
+     * ★ IDLE: verificam ca hostul se rezolva INAINTE de a porni scriptul. Daca reteaua
+     * e schimbata (wifi -> date mobile) sau DNS-ul cade, procesul pornea oricum si murea
+     * in bucla; asa raportam clar de ce nu merge, iar watchdog-ul reincearca la 30s.
+     */
+    private fun preflight(h: String, p: String): String {
+        return try {
+            val addr = java.net.InetAddress.getByName(h)   // arunca daca DNS-ul nu raspunde
+            val so = java.net.Socket()
+            so.connect(java.net.InetSocketAddress(addr, p.toIntOrNull() ?: 5556), 8000)
+            so.close()
+            ""
+        } catch (e: Exception) {
+            "retea: " + (e.message ?: e.javaClass.simpleName)
+        }
+    }
+
     fun expectModel(ctx: Context): String {
         val ov = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_EXPECT, "")?.trim() ?: ""
@@ -179,6 +205,7 @@ object AgentTunnel {
         if (host(ctx).isBlank()) return "host nesetat"
         if (!isEnabled(ctx)) return "oprit de operator (/tunnel on)"
         if (!isRunning()) return "proces mort - watchdog-ul il reporneste"
+        if (lastError.isNotEmpty()) return lastError
         return "ok"
     }
 
