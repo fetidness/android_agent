@@ -5,7 +5,7 @@ Acces ADB complet catre un telefon Android aflat in spatele NAT sau CGNAT
 router, fara IP public pe telefon, fara root.
 
 Verificat functional pe: POCO 2409FPCC4G (Android 16) conectat prin date
-mobile (CGNAT adresa privata a operatorului) -> VPS Debian -> adb din alt device.
+mobile (CGNAT, adresa privata a operatorului) -> VPS Debian -> adb din alt device.
 
 ---
 
