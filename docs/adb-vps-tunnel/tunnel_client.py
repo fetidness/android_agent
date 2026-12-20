@@ -5,7 +5,9 @@ catre localhost:5555 (adbd-ul propriu).
 """
 import socket, threading, sys, time
 
-VPS_HOST = sys.argv[1] if len(sys.argv) > 1 else ""
+VPS_HOST = (sys.argv[1] if len(sys.argv) > 1 else "").strip()
+if not VPS_HOST:
+    sys.exit("[tunel] host nesetat: da hostul ca argument")
 VPS_PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 5556
 ADB_HOST, ADB_PORT = "127.0.0.1", 5555
 BUF = 65536

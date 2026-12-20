@@ -1,9 +1,9 @@
 #!/bin/sh
 # poco-connect.sh - conectare rapida la POCO prin tunelul VPS, din Debian.
 # Nu are nevoie de altceva decat adb. Idempotent: se poate rula oricand.
-SERIAL=$HOST:$PORT
 HOST=${1:?folosire: poco-connect.sh <vps> [port]}
 PORT=${2:-5557}
+SERIAL=$HOST:$PORT
 
 # 1. adb server viu
 adb start-server >/dev/null 2>&1 || true

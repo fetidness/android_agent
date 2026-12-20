@@ -6,7 +6,9 @@ catre localhost:5555 (adbd-ul propriu).
 import os, socket, threading, sys, time
 
 # host/port: argument CLI sau variabile de mediu (pornire automata din aplicatie)
-VPS_HOST = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get("TUNNEL_HOST", ""))
+VPS_HOST = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get("TUNNEL_HOST", "")).strip()
+if not VPS_HOST:
+    sys.exit("[tunel] host nesetat: da hostul ca argument sau TUNNEL_HOST")
 VPS_PORT = int(sys.argv[2] if len(sys.argv) > 2 else os.environ.get("TUNNEL_PORT", "5556"))
 # al 3-lea arg = modelul asteptat; altfel din env; gol = nu bloca (compatibil cu APK vechi)
 _MODEL_ARG = (sys.argv[3] if len(sys.argv) > 3 else "").strip()
