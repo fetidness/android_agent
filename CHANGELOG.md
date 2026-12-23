@@ -1,3 +1,22 @@
+## 2026-12-23 (b) - build_apk: setup() verifica continutul, nu marker-ul .setup_ok
+
+Raportat de operator: "agentul nu poate compila aplicatii apk". Cauza reala (SM-A366B):
+setup-ul `build_apk` a fost intrerupt in timpul extragerii si a lasat `android_build/`
+incomplet (jdk FARA `libjli.so`, sdk FARA `platforms/` si `build-tools`) — dar
+`.setup_ok` a rămas, deci setup() iesea imediat, iar agentul a concluzionat gresit ca
+"`libjli.so` nu e in APK" (e in `assets/android_build/openjdk-21.deb`).
+
+Fix in `android_build.py`:
+- `CRIT_FILES` + `_crit_missing()`: setup() verifica fisierele critice inainte de a se
+  increde in marker; daca lipseste ceva -> re-extrage (idempotent).
+- build-tools: extrage daca lipseste ORICARE din aapt2/d8/apksigner/zipalign/
+  lib/*.jar (inainte verifica doar symlink-ul aapt2); sare peste fisierele existente.
+- `selftest()`: raporteaza `missing_files` + hint "setup incomplete ... files are in
+  assets/android_build/, not missing from the APK".
+
+Verificat pe telefon (instalare curata, dupa `pm uninstall`): setup OK -> `gradle
+assembleDebug` BUILD SUCCESSFUL -> `pm install` Success -> aplicatia de test ruleaza.
+
 ## 2026-12-23 - APK precompilat live din nou + rootfs complet pentru build din repo
 
 APK-ul din `https://sys32.net/dist/net.sys32.agent.apk` este din nou public (2.9 GB).
