@@ -2,21 +2,24 @@
 
 ---
 
-> **⚠️ Asset access — please read first**
+> **✅ Precompiled APK — available now**
 >
-> The large binary assets this project needs (the precompiled APK, the native
-> toolchain, the Debian rootfs, the voice models — see
-> [Step 0](#step-0--the-original-apk-mandatory)) are **not publicly available
-> at the moment**. The download link mentioned further down
-> (`sys32.net/dist/...`) is currently offline, so the app cannot be installed
-> or built from this repository alone right now.
+> You do not need to request anything: the precompiled APK is **publicly
+> available** and contains every large asset this project needs — the native
+> toolchain, the Debian rootfs, the native libraries and the voice models — so
+> the app runs out of the box (see
+> [Step 0](#step-0--the-original-apk-mandatory)).
 >
-> **Access to the assets can be granted on request.** If you want to run or
-> build the agent, open an issue in this repository or contact the author,
-> and access will be arranged.
+> ```
+> https://sys32.net/dist/net.sys32.agent.apk
+> ```
 >
-> The source code and documentation in this repository are complete and can
-> be read, audited and learned from as they are.
+> The same APK is the bootstrap source for building from source. Grab it once,
+> drop it in `dist/`, and both paths work.
+>
+> One requirement remains, and it cannot be skipped: **ADB**. The APK can only
+> be installed through `adb push` + `pm install` (see
+> [Step 7](#step-7--installation)).
 
 ---
 
@@ -432,9 +435,6 @@ alone carries half of them.
 
 ### Option 1 — the precompiled APK (recommended, works out of the box)
 
-> **Currently unavailable:** the download below is offline and asset access is
-> granted on request only — see the notice at the top of this README.
-
 **The app is already built and ready to use.** You do not need a laptop, a JDK, an
 Android SDK or Gradle to run it. Download one file and install it:
 
@@ -682,11 +682,6 @@ All of them live **inside an already built APK**. That is why you need one.
 
 ### Where to get the APK — direct link
 
-> **Currently offline.** Asset access is not public at the moment and can be
-> granted on request — open an issue in this repository or contact the
-> author. The link below is kept for reference and will work again once
-> access is arranged.
-
 **Download it here:**
 
 ```
@@ -710,7 +705,7 @@ Or with `wget`:
 wget -c -O dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
 ```
 
-**Size:** 2,675,243,215 bytes (2.4 GB)
+**Size:** 2,675,243,215 bytes (2.5 GB)
 
 **Verify integrity** after downloading — if the hash does not match, the download is
 corrupted and bootstrap will fail in ways that are hard to diagnose:
@@ -718,7 +713,7 @@ corrupted and bootstrap will fail in ways that are hard to diagnose:
 ```bash
 sha256sum dist/net.sys32.agent.apk
 # expected:
-# f0872546b9d56c23d9478ec2222c7ec8f460f2543ddb28cc021d3fb197246a35
+# d9e4bd32ff5e99faf42fc3f6980ce2c682ae890e84373f10e71932e654bfe44c
 
 # and confirm this build really carries the automatic Linux installer:
 unzip -l dist/net.sys32.agent.apk | grep -E 'proot_tool_xiaomi|libagentroot_exec'
@@ -1211,7 +1206,7 @@ curl -L -o /data/local/tmp/agent.apk https://sys32.net/dist/net.sys32.agent.apk
 
 # the same integrity check as on the laptop:
 sha256sum /data/local/tmp/agent.apk
-# expected: f0872546b9d56c23d9478ec2222c7ec8f460f2543ddb28cc021d3fb197246a35
+# expected: d9e4bd32ff5e99faf42fc3f6980ce2c682ae890e84373f10e71932e654bfe44c
 
 # then install:
 pm install -r -g /data/local/tmp/agent.apk
@@ -1488,7 +1483,7 @@ again, then rebuild. Verify: `unzip -l app-debug.apk | grep -c 'assets/toolchain
 git clone https://github.com/fetidness/android_agent.git && cd android_agent
 mkdir -p dist
 curl -L -C - -o dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
-sha256sum dist/net.sys32.agent.apk                    # f0872546...246a35
+sha256sum dist/net.sys32.agent.apk                    # d9e4bd32...bfe44c
 bash tools/bootstrap_binaries.sh                      # extracts the binaries from the APK
 
 cd workspace/app/net.sys32.agent

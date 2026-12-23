@@ -36,7 +36,9 @@ git clone git@github.com:fetidness/android_agent.git
 cd android_agent
 
 mkdir -p dist
-cp /cale/catre/net.sys32.agent.apk dist/
+# APK-ul public (2.5 GB, resume-safe); sau copiaza un APK deja descarcat in dist/
+curl -L -C - -o dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
+sha256sum dist/net.sys32.agent.apk    # d9e4bd32...bfe44c
 
 bash tools/bootstrap_binaries.sh          # ~3 min (extrage 4 GB + recomprima rootfs)
 
