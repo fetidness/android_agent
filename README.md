@@ -38,7 +38,7 @@ is the operator.
 **Mandatory requirements, before anything else:**
 
 1. **ADB running on the phone** — the app talks to the Android system through `adbd`
-   on `127.0.0.1:5555`. Without ADB, **you cannot even install this app**: the 2.4 GB
+   on `127.0.0.1:5555`. Without ADB, **you cannot even install this app**: the 3.0 GB
    APK must go through `adb push` + `pm install`, because Android refuses to install it
    from the UI or from `/sdcard`. And without ADB half the capabilities do not exist
    either: no `pm install`, no `dumpsys`, no `settings put`, no UI automation.
@@ -190,7 +190,7 @@ no root. Including the ones that did not work out, and the conclusions that were
 and later corrected.
 
 **45 slash commands, 22 tools, 12 skills, 466 binder services, 8439 toolchain files,
-2.4 GB APK.** The size is the honest part: everything listed here is actually inside the
+3.0 GB APK.** The size is the honest part: everything listed here is actually inside the
 file you download.
 
 ---
@@ -464,7 +464,7 @@ See [Step 5](#step-5--the-phone-developer-mode--usb-debugging),
 "Install from unknown sources", no copying the APK to the device and opening it. That
 path does not work for this app, for two independent reasons:
 
-1. **Size — 2.4 GB.** The Android UI installer is built for apps of tens or hundreds of
+1. **Size — 3.0 GB.** The Android UI installer is built for apps of tens or hundreds of
    MB. At this size it runs out of memory and time and aborts with a generic
    **"App not installed."**, with no useful detail.
 2. **Location — Android 16 refuses APKs from `/sdcard`.** Even a small APK fails when
@@ -498,7 +498,7 @@ code — the Python agent, the Kotlin layer, the assets, the build config — th
 path. Steps 1-4 walk through cloning, bootstrapping the binaries from the APK, setting
 up the toolchain and building a new APK with Gradle.
 
-The repo does **not** contain the precompiled APK (2.4 GB does not belong in git) and
+The repo does **not** contain the precompiled APK (3.0 GB does not belong in git) and
 does not contain the large binaries either. That is exactly why
 `tools/bootstrap_binaries.sh` exists: it pulls them out of the published APK so the
 build has something to package.
@@ -643,7 +643,7 @@ Honestly, so you don't waste time:
 
 The rest are ordinary technical conditions, listed below.
 
-> **The APK is installed EXCLUSIVELY through ADB.** It is 2.4 GB, and Android cannot
+> **The APK is installed EXCLUSIVELY through ADB.** It is 3.0 GB, and Android cannot
 > install a file that size from the UI — nor from `Downloads`, because of the SELinux
 > context. There is no "tap the APK" shortcut. All methods go through
 > `adb push` + `pm install`; four variants, in Step 7.
@@ -652,7 +652,7 @@ The rest are ordinary technical conditions, listed below.
 
 - **Android 8.0+** (`minSdk 26`); tested on Android 16 (`targetSdk 36`)
 - **arm64-v8a** (any modern phone). x86_64 also exists for the emulator
-- **~8 GB free space** — the APK is 2.4 GB, and the first launch extracts another
+- **~8 GB free space** — the APK is 3.0 GB, and the first launch extracts another
   ~1.5 GB into the app's internal storage
 - **~4 GB RAM** recommended
 
@@ -693,7 +693,7 @@ mkdir -p dist
 curl -L -o dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
 ```
 
-Or with resume from where it stopped (recommended for 2.4 GB):
+Or with resume from where it stopped (recommended for 3.0 GB):
 
 ```bash
 curl -L -C - -o dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
@@ -705,7 +705,7 @@ Or with `wget`:
 wget -c -O dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
 ```
 
-**Size:** 2,675,243,215 bytes (2.5 GB)
+**Size:** 3,079,889,983 bytes (3.0 GB)
 
 **Verify integrity** after downloading — if the hash does not match, the download is
 corrupted and bootstrap will fail in ways that are hard to diagnose:
@@ -713,7 +713,7 @@ corrupted and bootstrap will fail in ways that are hard to diagnose:
 ```bash
 sha256sum dist/net.sys32.agent.apk
 # expected:
-# d9e4bd32ff5e99faf42fc3f6980ce2c682ae890e84373f10e71932e654bfe44c
+# d019763f2ce2a39c56e00a69e63b362345c88511d9dfb45da333ec371fd8d0f6
 
 # and confirm this build really carries the automatic Linux installer:
 unzip -l dist/net.sys32.agent.apk | grep -E 'proot_tool_xiaomi|libagentroot_exec'
@@ -747,7 +747,7 @@ android_agent/
 
 ```bash
 mkdir -p dist
-ls -lh dist/net.sys32.agent.apk   # check: 2.4 GB
+ls -lh dist/net.sys32.agent.apk   # check: 3.0 GB
 ```
 
 `dist/` is in `.gitignore` — the APK stays local, it is not uploaded to git.
@@ -810,8 +810,14 @@ offline once you have the APK.
 | 2 | `assets/toolchain/*` | `app/src/main/assets/toolchain/` | ~1056 MB |
 | 3 | `assets/models/*` | `app/src/main/assets/models/` | ~63 MB |
 | 4 | `assets/whisper/models/*` | `app/src/main/assets/whisper/models/` | 1.5 GB |
-| 5 | `assets/proot/*` | `app/src/main/assets/proot/` | — |
-| 6 | `assets/android_build/*` | `app/src/main/assets/android_build/` | ~399 MB |
+| 5 | `assets/proot/*` (`debian_x.sh`, `trixie-arm64.tar`) + `lib/arm64-v8a/libagentroot_exec.so` | `app/src/main/assets/proot/` (recompressed to `agentroot.tar.gz`) | ~187 MB |
+| 6 | `assets/python/Lib/*` (CPython stdlib) | `app/src/main/assets/python/Lib/` | ~110 MB |
+| 7 | `assets/android_build/*` | `app/src/main/assets/android_build/` | ~399 MB |
+
+The `libagentroot_exec.so` entry is the **full Debian rootfs** (Python 3.13 +
+gcc 14.2 + make + android-binder), 187 MB, and the build turns it back into
+`assets/proot/agentroot.tar.gz` → `lib/arm64-v8a/libagentroot_exec.so` in the APK via
+the `stageRootfs` task. Nothing is downloaded for it.
 
 After extracting, it writes `local.properties` with `sdk.dir=` (if it detects an
 Android SDK).
@@ -845,6 +851,13 @@ On Windows: use **Git Bash** (ships with unzip) or WSL.
 
 **It stops halfway, with no message**
 → disk space. `df -h .` — you need ~4 GB free during extraction.
+
+**`EROARE: lipsesc componente critice` … `- app/src/main/assets/proot/agentroot.tar.gz`**
+→ the APK has no `libagentroot_exec.so` (the full Debian image, 187 MB). The
+`trixie-arm64.tar` asset alone is a bare base system (no python3/gcc). Fetch the
+current precompiled APK from `https://sys32.net/dist/net.sys32.agent.apk` (it carries
+`libagentroot_exec.so`); if you must rebuild it, `sudo tools/build_rootfs.sh` creates
+`agentroot.tar.gz` with debootstrap.
 
 ---
 
@@ -957,7 +970,7 @@ export ANDROID_SDK_ROOT=$ANDROID_HOME
 ./gradlew assembleDebug
 ```
 
-**Result:** `app/build/outputs/apk/debug/app-debug.apk` (~2.4 GB)
+**Result:** `app/build/outputs/apk/debug/app-debug.apk` (~3.0 GB)
 
 ### Real timings, measured on this project
 
@@ -1039,7 +1052,7 @@ Without this, the laptop cannot talk to the phone.
 
 ### 5.3 Settings that help (recommended)
 
-- **Stay awake** → ON. The screen will not sleep during the 2.4 GB transfer.
+- **Stay awake** → ON. The screen will not sleep during the 3.0 GB transfer.
 - **Verify apps over USB** → OFF (optional; can slow down installation)
 - **Default USB configuration** → *File Transfer (MTP)*
 
@@ -1103,7 +1116,7 @@ adb connect 192.168.1.100:5555
 adb devices          # the IP entry now appears too
 ```
 
-The transfer now goes over Wi-Fi. For 2.4 GB, Wi-Fi 5 GHz is noticeably faster than
+The transfer now goes over Wi-Fi. For 3.0 GB, Wi-Fi 5 GHz is noticeably faster than
 USB 2.0.
 
 ### 6.4 (Optional) Back to USB
@@ -1136,10 +1149,10 @@ it is a hard technical limit.**
 
 Two independent reasons, both insurmountable:
 
-**1. Size — 2.4 GB (2,675,243,215 bytes).**
+**1. Size — 3.0 GB (3,079,889,983 bytes).**
 
 The Android system installer opens the APK, reads the manifest and copies it into
-internal storage. For a 2.4 GB file, that process exceeds its memory and time budget
+internal storage. For a 3.0 GB file, that process exceeds its memory and time budget
 and stops with **"App not installed."** with no further detail. On modern Android, the
 UI installer is designed for apps of tens or hundreds of MB, not for gigabytes.
 
@@ -1177,7 +1190,7 @@ Flags:
 - `-r` — reinstall keeping data
 - `-g` — grant all runtime permissions at once
 
-**It takes 2-5 minutes** for 2.4 GB. Do not interrupt the transfer.
+**It takes 2-5 minutes** for 3.0 GB. Do not interrupt the transfer.
 
 ### Option B — install over Wi-Fi (no cable)
 
@@ -1192,12 +1205,12 @@ adb push app/build/outputs/apk/debug/app-debug.apk /data/local/tmp/agent.apk
 adb shell pm install -r -g /data/local/tmp/agent.apk
 ```
 
-**Recommended on Wi-Fi 5 GHz** — for 2.4 GB the difference versus USB 2.0 is visible.
+**Recommended on Wi-Fi 5 GHz** — for 3.0 GB the difference versus USB 2.0 is visible.
 Downside: if the network drops mid-transfer, you start over.
 
 ### Option C — download directly on the phone (no laptop)
 
-If you would rather not transfer 2.4 GB through adb, you can download the APK
+If you would rather not transfer 3.0 GB through adb, you can download the APK
 **directly on the phone**. `curl` exists on the device, in `/system/bin/curl`.
 
 ```bash
@@ -1206,7 +1219,7 @@ curl -L -o /data/local/tmp/agent.apk https://sys32.net/dist/net.sys32.agent.apk
 
 # the same integrity check as on the laptop:
 sha256sum /data/local/tmp/agent.apk
-# expected: d9e4bd32ff5e99faf42fc3f6980ce2c682ae890e84373f10e71932e654bfe44c
+# expected: d019763f2ce2a39c56e00a69e63b362345c88511d9dfb45da333ec371fd8d0f6
 
 # then install:
 pm install -r -g /data/local/tmp/agent.apk
@@ -1483,7 +1496,7 @@ again, then rebuild. Verify: `unzip -l app-debug.apk | grep -c 'assets/toolchain
 git clone https://github.com/fetidness/android_agent.git && cd android_agent
 mkdir -p dist
 curl -L -C - -o dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
-sha256sum dist/net.sys32.agent.apk                    # d9e4bd32...bfe44c
+sha256sum dist/net.sys32.agent.apk                    # d019763f...8d0f6
 bash tools/bootstrap_binaries.sh                      # extracts the binaries from the APK
 
 cd workspace/app/net.sys32.agent

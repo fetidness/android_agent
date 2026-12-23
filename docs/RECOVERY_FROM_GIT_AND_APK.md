@@ -36,9 +36,9 @@ git clone git@github.com:fetidness/android_agent.git
 cd android_agent
 
 mkdir -p dist
-# APK-ul public (2.5 GB, resume-safe); sau copiaza un APK deja descarcat in dist/
+# APK-ul public (3.0 GB, resume-safe); sau copiaza un APK deja descarcat in dist/
 curl -L -C - -o dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
-sha256sum dist/net.sys32.agent.apk    # d9e4bd32...bfe44c
+sha256sum dist/net.sys32.agent.apk    # d019763f...8d0f6
 
 bash tools/bootstrap_binaries.sh          # ~3 min (extrage 4 GB + recomprima rootfs)
 
@@ -47,7 +47,7 @@ JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 \
   /home/gab/Work/Android/gradle-8.11.1/bin/gradle --offline clean assembleDebug
 ```
 
-Rezultat: `app/build/outputs/apk/debug/app-debug.apk` (~3.8 GB).
+Rezultat: `app/build/outputs/apk/debug/app-debug.apk` (~3.0 GB).
 
 Instalare pe telefon:
 ```bash

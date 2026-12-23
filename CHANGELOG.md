@@ -1,3 +1,22 @@
+## 2026-12-23 - APK precompilat live din nou + rootfs complet pentru build din repo
+
+APK-ul din `https://sys32.net/dist/net.sys32.agent.apk` este din nou public (2.9 GB).
+Inlocuit cu APK-ul proaspat construit, care include imaginea Debian completa
+`lib/arm64-v8a/libagentroot_exec.so` (187 MB: Python 3.13.5 + gcc 14.2 + make +
+android-binder precompilat). Fara ea, un clone cu APK-ul vechi nu putea face build:
+`bootstrap_binaries.sh` a gasit `assets/proot/trixie-arm64.tar` (baza minbase, FARA
+python3/gcc/make - 0 binare) si a picat la verificarea `agentroot.tar.gz`.
+
+- `build_rootfs.sh`: gcc nu poate citi `/dev/stdin` in chroot fara `/proc` montat
+  -> copiem sursa `debian_binder.c` in guest si compilam din fisier.
+- Bootstrap + `gradle assembleDebug` verificate pe un APK complet: BUILT OK (APK
+  3.0 GB cu `libagentroot_exec.so`), instalat pe SM-A366B (Android 16) cu
+  `pm install -r -g` -> Success, setup `Debian 13.7, Python 3.13.5`, binder 213
+  servicii, ADB uid 2000 autorizat.
+- README: SHA-256 nou `d019763f...8d0f6`, dimensiune 3,079,889,983 bytes (3.0 GB),
+  tabel bootstrap complet (rootfs + stdlib + android_build) si nota de eroare pentru
+  APK fara `libagentroot_exec.so`.
+
 ## 2026-11-11 - build: 4f99b2f nu compila (campuri watchdog lipsa in AgentService)
 
 `gradle --offline assembleDebug` pe HEAD `87d6e76` cadea la `compileDebugKotlin` cu noua

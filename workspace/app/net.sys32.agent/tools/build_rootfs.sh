@@ -44,8 +44,11 @@ chmod 644 "$R/etc/profile.d/agent.sh"
 # 4) clientul android-binder PRECOMPILAT (altfel ar fi nevoie de gcc la fiecare instalare)
 SRC=$REPO/app/src/main/assets/binder/debian_binder.c
 if [ -f "$SRC" ]; then
+    # gcc nu poate citi /dev/stdin in chroot fara /proc montat -> copiem sursa in guest
+    cp -f "$SRC" "$R/tmp/debian_binder.c"
     chroot "$R" /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin /bin/sh -c \
-      "gcc -O2 -o /usr/local/bin/android-binder /dev/stdin" < "$SRC"
+      "gcc -O2 -o /usr/local/bin/android-binder /tmp/debian_binder.c"
+    rm -f "$R/tmp/debian_binder.c"
     chmod 755 "$R/usr/local/bin/android-binder"
     echo "[rootfs] android-binder precompilat: $(ls -l "$R/usr/local/bin/android-binder" | awk '{print $5}') bytes"
 fi
