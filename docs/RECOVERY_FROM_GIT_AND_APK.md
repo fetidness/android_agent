@@ -38,7 +38,7 @@ cd android_agent
 mkdir -p dist
 # APK-ul public (3.0 GB, resume-safe); sau copiaza un APK deja descarcat in dist/
 curl -L -C - -o dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
-sha256sum dist/net.sys32.agent.apk    # d019763f...8d0f6
+sha256sum dist/net.sys32.agent.apk    # effb621a...6cec87
 
 bash tools/bootstrap_binaries.sh          # ~3 min (extrage 4 GB + recomprima rootfs)
 

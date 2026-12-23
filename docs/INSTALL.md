@@ -108,7 +108,7 @@ Explicația ce fac flag-urile:
 
 ```bash
 sha256sum net.sys32.agent.apk
-# d019763f2ce2a39c56e00a69e63b362345c88511d9dfb45da333ec371fd8d0f6
+# effb621ac874e9ef1209dd0d1caea7fa846b0effd39067e7a79326e7bf6cec87
 ```
 
 ---

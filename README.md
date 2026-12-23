@@ -709,7 +709,7 @@ Or with `wget`:
 wget -c -O dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
 ```
 
-**Size:** 3,079,889,983 bytes (3.0 GB)
+**Size:** 3,079,907,705 bytes (3.0 GB)
 
 **Verify integrity** after downloading — if the hash does not match, the download is
 corrupted and bootstrap will fail in ways that are hard to diagnose:
@@ -717,7 +717,7 @@ corrupted and bootstrap will fail in ways that are hard to diagnose:
 ```bash
 sha256sum dist/net.sys32.agent.apk
 # expected:
-# d019763f2ce2a39c56e00a69e63b362345c88511d9dfb45da333ec371fd8d0f6
+# effb621ac874e9ef1209dd0d1caea7fa846b0effd39067e7a79326e7bf6cec87
 
 # and confirm this build really carries the automatic Linux installer:
 unzip -l dist/net.sys32.agent.apk | grep -E 'proot_tool_xiaomi|libagentroot_exec'
@@ -1003,7 +1003,7 @@ export ANDROID_SDK_ROOT=$ANDROID_HOME
 ```bash
 APK=app/build/outputs/apk/debug/app-debug.apk
 
-ls -lh $APK                                             # 3079889983 bytes (3.0 GB, build 2026-12-23)
+ls -lh $APK                                             # 3079907705 bytes (3.0 GB, build 2026-12-23)
 unzip -l $APK | grep -c 'assets/python/'                # ~3970 files
 unzip -l $APK | grep 'assets/python/agent.py'           # the agent is present
 unzip -l $APK | grep 'lib/arm64-v8a/libclang_exec.so'   # the toolchain is present
@@ -1153,7 +1153,7 @@ it is a hard technical limit.**
 
 Two independent reasons, both insurmountable:
 
-**1. Size — 3.0 GB (3,079,889,983 bytes).**
+**1. Size — 3.0 GB (3,079,907,705 bytes).**
 
 The Android system installer opens the APK, reads the manifest and copies it into
 internal storage. For a 3.0 GB file, that process exceeds its memory and time budget
@@ -1223,7 +1223,7 @@ curl -L -o /data/local/tmp/agent.apk https://sys32.net/dist/net.sys32.agent.apk
 
 # the same integrity check as on the laptop:
 sha256sum /data/local/tmp/agent.apk
-# expected: d019763f2ce2a39c56e00a69e63b362345c88511d9dfb45da333ec371fd8d0f6
+# expected: effb621ac874e9ef1209dd0d1caea7fa846b0effd39067e7a79326e7bf6cec87
 
 # then install:
 pm install -r -g /data/local/tmp/agent.apk
@@ -1500,7 +1500,7 @@ again, then rebuild. Verify: `unzip -l app-debug.apk | grep -c 'assets/toolchain
 git clone https://github.com/fetidness/android_agent.git && cd android_agent
 mkdir -p dist
 curl -L -C - -o dist/net.sys32.agent.apk https://sys32.net/dist/net.sys32.agent.apk
-sha256sum dist/net.sys32.agent.apk                    # d019763f...8d0f6
+sha256sum dist/net.sys32.agent.apk                    # effb621a...6cec87
 bash tools/bootstrap_binaries.sh                      # extracts the binaries from the APK
 
 cd workspace/app/net.sys32.agent
