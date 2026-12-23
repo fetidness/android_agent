@@ -260,6 +260,23 @@ def _selfheal(files=None):
             "(reload the module to use the new versions)")
     return healed
 
+# ★ Fisiere CRITICE care trebuie sa existe DUPA un setup complet. Marker-ul `.setup_ok`
+#   poate ramane de la un setup INTRERUPT (app restart / kill in timpul extragerii) — caz
+#   real pe SM-A366B (2026-12-23): jdk fara libjli.so + sdk fara platforms/build-tools, si
+#   setup() iesea imediat pe marker. Verificam CONTINUTUL, nu doar marker-ul.
+CRIT_FILES = (
+    "jdk/lib/libjli.so",
+    "jdk/lib/server/libjvm.so",
+    "sdk/platforms/android-36/android.jar",
+    "sdk/build-tools/36.0.0/aapt2",
+    "sdk/build-tools/36.0.0/lib/d8.jar",
+    "sdk/build-tools/36.0.0/lib/apksigner.jar",
+)
+
+def _crit_missing():
+    """Lista fisierelor critice lipsa din BUILD (relativ la BUILD)."""
+    return [f for f in CRIT_FILES if not os.path.exists(os.path.join(BUILD, f))]
+
 def setup(force=False):
     """Extrage TOATE uneltele din assets in filesDir. Idempotent."""
     _selfheal()
@@ -276,11 +293,17 @@ def setup(force=False):
                 log("setup (marker existent): refacute", len(fixed), "symlink-uri")
         except Exception as e:
             log("repair_links warn:", e)
-        st = selftest()
-        globals()["LAST_SELFTEST"] = st
-        if not st.get("ok"):
-            log("setup (marker exists): selftest WARNING:", json.dumps(st))
-        return True
+        # ★ marker fara conținut = setup intrerupt -> re-extraiem (nu iesim orbeste)
+        miss = _crit_missing()
+        if miss:
+            log("setup: marker existent dar lipsesc %d fisiere critice (%s) - re-extrag"
+                % (len(miss), ", ".join(miss)))
+        else:
+            st = selftest()
+            globals()["LAST_SELFTEST"] = st
+            if not st.get("ok"):
+                log("setup (marker exists): selftest WARNING:", json.dumps(st))
+            return True
     log("setup: extracting the tools (may take a while)...")
     os.makedirs(BUILD, exist_ok=True); os.makedirs(TMP, exist_ok=True)
     A = _assets_dir()
@@ -386,8 +409,12 @@ def setup(force=False):
             '<revision><major>1</major></revision><display-name>Android SDK Platform 36</display-name>'
             '</localPackage></ns2:repository>')
     # build-tools
+    # ★ NU verificam doar aapt2: daca un setup anterior a fost intrerupt, aapt2 e deja
+    #   symlink dar lipsesc d8/apksigner/zipalign din lib/ -> build-ul Gradle nu poate
+    #   produce classes.dex si nu poate semna. Verificam continutul complet al zip-ului.
     bt = SDK + "/build-tools/36.0.0"
-    if not os.path.exists(bt + "/aapt2") and not os.path.islink(bt + "/aapt2"):
+    bt_crit = ("aapt2", "d8", "apksigner", "zipalign", "lib/d8.jar", "lib/apksigner.jar")
+    if any(not os.path.exists(bt + "/" + c) for c in bt_crit):
         zp = A + "/buildtools36.zip"
         if os.path.exists(zp):
             os.makedirs(bt, exist_ok=True)
@@ -397,6 +424,11 @@ def setup(force=False):
                     if name.startswith(root + "/") and not name.endswith("/"):
                         rel = name[len(root + "/"):]
                         dst = os.path.join(bt, rel)
+                        # nu suprascrie aapt2 (symlink la libaapt2_exec.so)
+                        if os.path.lexists(dst) and os.path.islink(dst):
+                            continue
+                        if os.path.exists(dst) and os.path.getsize(dst) > 0:
+                            continue
                         os.makedirs(os.path.dirname(dst), exist_ok=True)
                         with z.open(name) as s, open(dst, "wb") as o:
                             o.write(s.read())
@@ -955,6 +987,14 @@ def selftest(heal=True):
             out["relinked"] = repair_links()
         except Exception as e:
             out["relink_error"] = str(e)
+    # ★ fisierele critice lipsa = setup INTRERUPT. Raportam explicit (nu doar 'java: ERROR')
+    #   ca agentul sa NU mai concluzioneze ca 'libjli.so nu existe in APK' - e in assets.
+    miss_files = _crit_missing()
+    if miss_files:
+        out["missing_files"] = miss_files
+        out["ok"] = False
+        out["hint"] = ("setup incomplete: run build_apk action=setup (force) - "
+                       "the files are in assets/android_build/, not missing from the APK")
     checks = [("java", [JDK + "/bin/java", "-version"]),
               ("aapt2", [BUILD + "/aapt2bin/aapt2", "version"])]
     for name, cmd in checks:
