@@ -189,7 +189,7 @@ Every claim above comes with a measurement in
 no root. Including the ones that did not work out, and the conclusions that were wrong
 and later corrected.
 
-**45 slash commands, 22 tools, 12 skills, 466 binder services, 8439 toolchain files,
+**45 slash commands, 22 tools, 12 skills, 466 binder services, 6077 toolchain files,
 3.0 GB APK.** The size is the honest part: everything listed here is actually inside the
 file you download.
 
@@ -999,10 +999,10 @@ export ANDROID_SDK_ROOT=$ANDROID_HOME
 ```bash
 APK=app/build/outputs/apk/debug/app-debug.apk
 
-ls -lh $APK                                             # 2863029937 bytes (2.86 GB, build 2026-11-02)
-unzip -l $APK | grep -c 'assets/python/'                # ~1400 files
+ls -lh $APK                                             # 3079889983 bytes (3.0 GB, build 2026-12-23)
+unzip -l $APK | grep -c 'assets/python/'                # ~3970 files
 unzip -l $APK | grep 'assets/python/agent.py'           # the agent is present
-unzip -l $APK | grep 'assets/toolchain/bin/clang'       # the toolchain is present
+unzip -l $APK | grep 'lib/arm64-v8a/libclang_exec.so'   # the toolchain is present
 ```
 
 If `assets/toolchain/` is missing from the APK → bootstrap did not run or failed
