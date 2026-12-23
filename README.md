@@ -458,6 +458,10 @@ See [Step 5](#step-5--the-phone-developer-mode--usb-debugging),
 [Step 7](#step-7--installation) and
 [Step 8](#step-8--first-launch-inside-the-app). Skip Steps 1-4 entirely.
 
+> **Quick install guide (no reading):** [`docs/INSTALL.md`](docs/INSTALL.md) — the same
+> procedure as a short copy-paste checklist: USB debugging → `adb tcpip 5555` → download +
+> verify sha256 → `adb push` + `pm install -r -g` → first launch.
+
 #### Mandatory: the precompiled APK is installed ONLY through ADB
 
 **You cannot install it by tapping the file on the phone.** No file manager, no
